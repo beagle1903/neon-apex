@@ -109,6 +109,11 @@ export class PedestrianSystem {
     this.legLMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.legRMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
+    this.headMesh.frustumCulled = false;
+    this.torsoMesh.frustumCulled = false;
+    this.legLMesh.frustumCulled = false;
+    this.legRMesh.frustumCulled = false;
+
     this.torsoMesh.castShadow = true;
 
     const skinPalette = [0xf5d0b5, 0xe8b496, 0xc68b59, 0x8d5524, 0xf1c27d];
@@ -145,6 +150,10 @@ export class PedestrianSystem {
     this.legLMesh.count = nextCount;
     this.legRMesh.count = nextCount;
     this.syncAllPedTransforms(0);
+    this.headMesh.computeBoundingSphere();
+    this.torsoMesh.computeBoundingSphere();
+    this.legLMesh.computeBoundingSphere();
+    this.legRMesh.computeBoundingSphere();
   }
 
   update(dt: number, time: number, playerPos: THREE.Vector3): void {

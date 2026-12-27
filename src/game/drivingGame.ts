@@ -173,9 +173,10 @@ export class DrivingGame {
       );
     }
 
-    // 4. Ambient traffic & pedestrian active instance scaling
+    // 4. Ambient traffic, pedestrian & particle density scaling
     this.ambientLife.setDensity(DENSITY_MULTIPLIERS[settings.trafficDensity]);
     this.pedestrians.setDensity(DENSITY_MULTIPLIERS[settings.pedestrianDensity]);
+    this.particles.setDensity(DENSITY_MULTIPLIERS[settings.weatherDensity]);
   }
 
   update(dt: number): void {
@@ -433,8 +434,10 @@ export class DrivingGame {
 
     this.hud.flashDamage(impact);
 
+    const densityScale = DENSITY_MULTIPLIERS[this.settingsStore.get().weatherDensity];
+
     // Metallic crash sparks burst
-    const sparkCount = Math.min(14, 5 + Math.round(impact * 10));
+    const sparkCount = Math.max(2, Math.round(Math.min(14, 5 + Math.round(impact * 10)) * densityScale));
     for (let i = 0; i < sparkCount; i++) {
       this.particles.spawnPuff(
         this.carPhysics.position.x,
@@ -554,9 +557,11 @@ export class DrivingGame {
     this.smokeTimer += dt;
     this.bubbleTimer += dt;
 
+    const vfxScale = DENSITY_MULTIPLIERS[this.settingsStore.get().weatherDensity];
+
     // Rising foam & bubbles while sinking underwater
     if (this.carPhysics.isSubmerged) {
-      if (this.bubbleTimer >= 0.085) {
+      if (this.bubbleTimer >= 0.085 / vfxScale) {
         this.bubbleTimer = 0;
         this.particles.spawnWaterBubble(
           this.carPhysics.position.x,
@@ -568,7 +573,8 @@ export class DrivingGame {
     }
 
     // Progressive engine hood smoke & fire sparks based on damage %
-    if (this.carPhysics.damage >= 35 && this.smokeTimer >= (this.carPhysics.isWrecked ? 0.04 : 0.075)) {
+    const smokeInterval = (this.carPhysics.isWrecked ? 0.04 : 0.075) / vfxScale;
+    if (this.carPhysics.damage >= 35 && this.smokeTimer >= smokeInterval) {
       this.smokeTimer = 0;
       const fwd = this.carPhysics.getForward();
       const hoodX = this.carPhysics.position.x + fwd.x * 1.15;
@@ -612,7 +618,7 @@ export class DrivingGame {
       this.carPhysics.surface === 'sand' ||
       this.carPhysics.surface === 'shoulder';
 
-    if (this.particleTimer >= 0.032) {
+    if (this.particleTimer >= 0.032 / vfxScale) {
       this.particleTimer = 0;
 
       if (this.carPhysics.surface === 'water' && this.carPhysics.speedKmh > 12) {

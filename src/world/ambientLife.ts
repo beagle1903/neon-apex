@@ -113,6 +113,13 @@ export class AmbientLifeSystem {
     this.tailMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.roofSignMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
+    this.bodyMesh.frustumCulled = false;
+    this.cabinMesh.frustumCulled = false;
+    this.wheelMesh.frustumCulled = false;
+    this.headMesh.frustumCulled = false;
+    this.tailMesh.frustumCulled = false;
+    this.roofSignMesh.frustumCulled = false;
+
     this.bodyMesh.castShadow = true;
 
     const sedanPalette = [
@@ -165,6 +172,12 @@ export class AmbientLifeSystem {
     this.roofSignMesh.count = nextCount;
     this.syncActiveTrafficPoints();
     this.syncAllTrafficTransforms();
+    this.bodyMesh.computeBoundingSphere();
+    this.cabinMesh.computeBoundingSphere();
+    this.wheelMesh.computeBoundingSphere();
+    this.headMesh.computeBoundingSphere();
+    this.tailMesh.computeBoundingSphere();
+    this.roofSignMesh.computeBoundingSphere();
   }
 
   getTrafficPoints(): readonly TrafficPoint[] {
