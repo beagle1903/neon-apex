@@ -10,6 +10,7 @@ import {
   getNearbyBuildingColliders,
   isInCityBounds,
 } from '../world/cityData';
+import type { PropCollider, PropKind } from '../world/chunkManager';
 
 export interface CarControls {
   throttle: number; // -1..1
@@ -30,8 +31,12 @@ export interface WheelState {
 export interface CarEvents {
   landedImpact: number;
   wallImpact: number;
+  propImpact: number;
+  propKind: PropKind | null;
+  propDamageMultiplier: number;
   airTimeScored: number;
   driftScoreBanked: number;
+  submergedTriggered: boolean;
 }
 
 export class CarPhysics {
@@ -55,6 +60,9 @@ export class CarPhysics {
   boost = 100;
   damage = 0; // 0..100 percentage
   isWrecked = false;
+  isSubmerged = false;
+  submergedTimer = 0;
+  submergedWaterY: number = CITY_CONFIG.WATER_Y;
   private damageCooldown = 0;
   isBoosting = false;
   isBraking = false;
@@ -103,6 +111,9 @@ export class CarPhysics {
     this.currentDriftScore = 0;
     this.damage = 0;
     this.isWrecked = false;
+    this.isSubmerged = false;
+    this.submergedTimer = 0;
+    this.submergedWaterY = CITY_CONFIG.WATER_Y;
     this.damageCooldown = 0.5;
     this.boost = 100;
     this.updateQuaternion();
@@ -126,26 +137,117 @@ export class CarPhysics {
     const x = this.position.x;
     const z = this.position.z;
 
-    if (isInCityBounds(x, z)) {
-      // Snap cleanly to the nearest city avenue
-      const pitch = CITY_CONFIG.BLOCK_PITCH;
-      const nearX = Math.round(x / pitch) * pitch;
-      const nearZ = Math.round(z / pitch) * pitch;
-      if (Math.abs(x - nearX) <= Math.abs(z - nearZ)) {
-        this.teleportTo(nearX, z, 0);
-      } else {
-        this.teleportTo(x, nearZ, -Math.PI / 2);
+    const isDry = (cx: number, cz: number): boolean => sampleSurface(cx, cz).waterSurfaceY === null;
+
+    const nearestParkPerimeter = (): { x: number; z: number; yaw: number } => {
+      const clampedX = Math.max(-80, Math.min(80, x));
+      const clampedZ = Math.max(80, Math.min(240, z));
+      const candidates = [
+        { x: -80, z: clampedZ, yaw: 0 },
+        { x: 80, z: clampedZ, yaw: Math.PI },
+        { x: clampedX, z: 80, yaw: -Math.PI / 2 },
+        { x: clampedX, z: 240, yaw: Math.PI / 2 },
+      ];
+      let best = candidates[0];
+      let bestD2 = Infinity;
+      for (const c of candidates) {
+        const d2 = (c.x - x) * (c.x - x) + (c.z - z) * (c.z - z);
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          best = c;
+        }
       }
+      return best;
+    };
+
+    const inPark = (cx: number, cz: number): boolean =>
+      cx > -76 && cx < 76 && cz > 84 && cz < 236;
+
+    // 1. Inside Central Park -> always recover to nearest dry perimeter boulevard
+    if (inPark(x, z)) {
+      const p = nearestParkPerimeter();
+      this.teleportTo(p.x, p.z, p.yaw);
       return;
     }
 
-    if (z <= CITY_CONFIG.BRIDGE_START_Z && z >= CITY_CONFIG.BRIDGE_END_Z) {
-      this.teleportTo(CITY_CONFIG.BRIDGE_X, z, 0);
+    // 2. Inside City Bounds -> nearest dry city avenue
+    if (isInCityBounds(x, z)) {
+      const pitch = CITY_CONFIG.BLOCK_PITCH;
+      const nearX = Math.max(CITY_CONFIG.MIN_X, Math.min(CITY_CONFIG.MAX_X, Math.round(x / pitch) * pitch));
+      const nearZ = Math.max(CITY_CONFIG.MIN_Z, Math.min(CITY_CONFIG.MAX_Z, Math.round(z / pitch) * pitch));
+      let candX: number;
+      let candZ: number;
+      let candYaw: number;
+      if (Math.abs(x - nearX) <= Math.abs(z - nearZ)) {
+        candX = nearX;
+        candZ = Math.max(CITY_CONFIG.MIN_Z, Math.min(CITY_CONFIG.MAX_Z, z));
+        candYaw = 0;
+      } else {
+        candX = Math.max(CITY_CONFIG.MIN_X, Math.min(CITY_CONFIG.MAX_X, x));
+        candZ = nearZ;
+        candYaw = -Math.PI / 2;
+      }
+      if (inPark(candX, candZ) || !isDry(candX, candZ)) {
+        const p = nearestParkPerimeter();
+        this.teleportTo(p.x, p.z, p.yaw);
+        return;
+      }
+      this.teleportTo(candX, candZ, candYaw);
       return;
     }
 
+    // 3. Coastal Bay / Bridge corridor -> pick nearest dry road among Harbor Ave, Bridge Deck, or Alpine landing
+    const bayCandidates = [
+      {
+        x: Math.max(CITY_CONFIG.MIN_X, Math.min(CITY_CONFIG.MAX_X, x)),
+        z: CITY_CONFIG.MIN_Z,
+        yaw: -Math.PI / 2,
+      },
+      {
+        x: CITY_CONFIG.BRIDGE_X,
+        z: Math.max(CITY_CONFIG.BRIDGE_END_Z + 12, Math.min(CITY_CONFIG.BRIDGE_START_Z - 12, z)),
+        yaw: 0,
+      },
+      {
+        x: getRoadCenterX(CITY_CONFIG.BRIDGE_END_Z - 24),
+        z: CITY_CONFIG.BRIDGE_END_Z - 24,
+        yaw: getRoadYaw(CITY_CONFIG.BRIDGE_END_Z - 24),
+      },
+    ];
+
+    if (z < CITY_CONFIG.MIN_Z && z > CITY_CONFIG.BRIDGE_END_Z - 20) {
+      let best = bayCandidates[0];
+      let bestD2 = Infinity;
+      for (const c of bayCandidates) {
+        if (!isDry(c.x, c.z)) continue;
+        const d2 = (c.x - x) * (c.x - x) + (c.z - z) * (c.z - z);
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          best = c;
+        }
+      }
+      this.teleportTo(best.x, best.z, best.yaw);
+      return;
+    }
+
+    // 4. Wilderness highways -> nearest dry highway centerline, with fallback to bay candidates
     const rx = getRoadCenterX(z);
-    this.teleportTo(rx, z, getRoadYaw(z));
+    if (isDry(rx, z)) {
+      this.teleportTo(rx, z, getRoadYaw(z));
+      return;
+    }
+
+    let fallback = bayCandidates[0];
+    let bestD2 = Infinity;
+    for (const c of bayCandidates) {
+      if (!isDry(c.x, c.z)) continue;
+      const d2 = (c.x - x) * (c.x - x) + (c.z - z) * (c.z - z);
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        fallback = c;
+      }
+    }
+    this.teleportTo(fallback.x, fallback.z, fallback.yaw);
   }
 
   getForward(out = new THREE.Vector3()): THREE.Vector3 {
@@ -156,16 +258,94 @@ export class CarPhysics {
     return out.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
   }
 
-  update(dt: number, controls: CarControls): CarEvents {
+  update(dt: number, controls: CarControls, propColliders: readonly PropCollider[] = []): CarEvents {
     const events: CarEvents = {
       landedImpact: 0,
       wallImpact: 0,
+      propImpact: 0,
+      propKind: null,
+      propDamageMultiplier: 1,
       airTimeScored: 0,
       driftScoreBanked: 0,
+      submergedTriggered: false,
     };
 
     if (this.damageCooldown > 0) {
       this.damageCooldown = Math.max(0, this.damageCooldown - dt);
+    }
+
+    // Water hazard detection (Coastal Bay sea & Central Park pond)
+    const centerSample = sampleSurface(this.position.x, this.position.z);
+    if (
+      !this.isSubmerged &&
+      centerSample.waterSurfaceY !== null &&
+      centerSample.waterSurfaceY - centerSample.height > 0.35 &&
+      this.position.y <= centerSample.waterSurfaceY + 0.45
+    ) {
+      this.isSubmerged = true;
+      this.submergedTimer = 0;
+      this.submergedWaterY = centerSample.waterSurfaceY;
+      this.currentDriftScore = 0;
+      this.isDrifting = false;
+      this.driftIntensity = 0;
+      this.isBoosting = false;
+      this.isBraking = false;
+      this.surface = 'water';
+      events.submergedTriggered = true;
+    }
+
+    // Sinking animation: cut controls, apply heavy water drag, sink smoothly below water plane
+    if (this.isSubmerged) {
+      this.submergedTimer += dt;
+      this.surface = 'water';
+      this.groundedCount = 0;
+      this.airTime = 0;
+      this.isDrifting = false;
+      this.driftIntensity = 0;
+      this.currentDriftScore = 0;
+      this.isBoosting = false;
+      this.isBraking = false;
+
+      const waterDrag = Math.exp(-3.6 * dt);
+      this.velocity.x *= waterDrag;
+      this.velocity.z *= waterDrag;
+      this.yawRate *= Math.exp(-4.5 * dt);
+      this.yaw += this.yawRate * dt;
+
+      const seabedY = centerSample.height;
+      const sinkFloorY = Math.max(seabedY + 0.45, this.submergedWaterY - 2.9);
+      const targetSinkVy = this.position.y > sinkFloorY ? -1.65 : 0;
+      this.velocity.y += (targetSinkVy - this.velocity.y) * Math.min(1, dt * 4.5);
+
+      this.position.x += this.velocity.x * dt;
+      this.position.y += this.velocity.y * dt;
+      this.position.z += this.velocity.z * dt;
+
+      if (this.position.y < sinkFloorY) {
+        this.position.y = sinkFloorY;
+        this.velocity.y = 0;
+      }
+
+      this.resolveCollisions(propColliders);
+
+      // Nose-heavy pitch & gentle roll bobbing while sinking
+      const sinkRatio = Math.min(1, this.submergedTimer / 1.35);
+      const targetPitch = -0.34 * sinkRatio;
+      const targetRoll = Math.sin(this.submergedTimer * 3.8) * 0.13;
+      this.pitch += (targetPitch - this.pitch) * Math.min(1, dt * 3.5);
+      this.roll += (targetRoll - this.roll) * Math.min(1, dt * 4.5);
+      this.visualPitch *= Math.exp(-5 * dt);
+      this.visualRoll *= Math.exp(-5 * dt);
+
+      this.updateQuaternion();
+      this.updateWheelWorldPositions();
+
+      this.speedKmh = Math.hypot(this.velocity.x, this.velocity.z) * 3.6;
+      this.forwardSpeed = this.speedKmh / 3.6;
+      this.lateralSpeed = 0;
+      this.rpm += (0.12 - this.rpm) * Math.min(1, dt * 6);
+      this.gear = 'N';
+      return events;
     }
 
     // If totaled (100% damage), cut controls while the car coasts to a smoking halt before reset
@@ -350,11 +530,15 @@ export class CarPhysics {
       this.yawRate *= Math.exp(-2 * dt);
     }
 
-    // 7. Integrate horizontal position & resolve solid building / bridge guardrail collisions
+    // 7. Integrate horizontal position & resolve solid building, bridge guardrail & prop collisions
     this.position.x += this.velocity.x * dt;
     this.position.z += this.velocity.z * dt;
 
-    events.wallImpact = this.resolveCollisions();
+    const col = this.resolveCollisions(propColliders);
+    events.wallImpact = col.wallImpact;
+    events.propImpact = col.propImpact;
+    events.propKind = col.propKind;
+    events.propDamageMultiplier = col.propDamageMultiplier;
 
     // 8. Chassis pitch & roll from terrain + dynamic weight transfer
     const frontY = (wheelGroundY[0] + wheelGroundY[1]) * 0.5;
@@ -405,9 +589,17 @@ export class CarPhysics {
     return events;
   }
 
-  private resolveCollisions(): number {
+  private resolveCollisions(propColliders: readonly PropCollider[]): {
+    wallImpact: number;
+    propImpact: number;
+    propKind: PropKind | null;
+    propDamageMultiplier: number;
+  } {
     const carRadius = 1.65;
-    let maxImpact = 0;
+    let maxWallImpact = 0;
+    let maxPropImpact = 0;
+    let hitPropKind: PropKind | null = null;
+    let hitPropMult = 1;
 
     // 1. Skyscraper & Landmark AABB collisions
     const colliders = getNearbyBuildingColliders(this.position.x, this.position.z);
@@ -459,7 +651,7 @@ export class CarPhysics {
         const vn = this.velocity.x * nx + this.velocity.z * nz;
         if (vn < 0) {
           const impact = Math.min(1, Math.abs(vn) / 24);
-          if (impact > maxImpact) maxImpact = impact;
+          if (impact > maxWallImpact) maxWallImpact = impact;
 
           const restitution = 0.25;
           this.velocity.x -= (1 + restitution) * vn * nx;
@@ -471,7 +663,55 @@ export class CarPhysics {
       }
     }
 
-    // 2. Golden Bay Suspension Bridge safety guardrails
+    // 2. Solid rural & park prop collisions (trees, boulders/rocks, cacti)
+    for (let i = 0; i < propColliders.length; i++) {
+      const prop = propColliders[i];
+      if (this.position.y - 0.5 > prop.topY || this.position.y + 1.3 < prop.baseY) continue;
+
+      const dx = this.position.x - prop.x;
+      const dz = this.position.z - prop.z;
+      const minDist = carRadius + prop.radius;
+      const dist2 = dx * dx + dz * dz;
+      if (dist2 >= minDist * minDist) continue;
+
+      let nx: number;
+      let nz: number;
+      let overlap: number;
+      if (dist2 > 0.0001) {
+        const dist = Math.sqrt(dist2);
+        nx = dx / dist;
+        nz = dz / dist;
+        overlap = minDist - dist;
+      } else {
+        nx = 1;
+        nz = 0;
+        overlap = minDist;
+      }
+
+      this.position.x += nx * overlap;
+      this.position.z += nz * overlap;
+
+      const vn = this.velocity.x * nx + this.velocity.z * nz;
+      if (vn < 0) {
+        const impact = Math.min(1, Math.abs(vn) / 22);
+        const restitution = prop.kind === 'rock' ? 0.32 : prop.kind === 'tree' ? 0.22 : 0.14;
+        const tangentialDrag = prop.kind === 'rock' ? 0.84 : prop.kind === 'tree' ? 0.80 : 0.90;
+        const dmgMult = prop.kind === 'rock' ? 1.25 : prop.kind === 'tree' ? 1.0 : 0.55;
+
+        this.velocity.x -= (1 + restitution) * vn * nx;
+        this.velocity.z -= (1 + restitution) * vn * nz;
+        this.velocity.x *= tangentialDrag;
+        this.velocity.z *= tangentialDrag;
+
+        if (impact * dmgMult > maxPropImpact * hitPropMult || hitPropKind === null) {
+          maxPropImpact = impact;
+          hitPropKind = prop.kind;
+          hitPropMult = dmgMult;
+        }
+      }
+    }
+
+    // 3. Golden Bay Suspension Bridge safety guardrails
     if (
       this.position.z < CITY_CONFIG.BRIDGE_START_Z - 2 &&
       this.position.z > CITY_CONFIG.BRIDGE_END_Z + 2 &&
@@ -482,19 +722,24 @@ export class CarPhysics {
       if (this.position.x > limit) {
         this.position.x = limit;
         if (this.velocity.x > 0) {
-          maxImpact = Math.max(maxImpact, Math.min(1, this.velocity.x / 20));
+          maxWallImpact = Math.max(maxWallImpact, Math.min(1, this.velocity.x / 20));
           this.velocity.x = -this.velocity.x * 0.3;
         }
       } else if (this.position.x < -limit) {
         this.position.x = -limit;
         if (this.velocity.x < 0) {
-          maxImpact = Math.max(maxImpact, Math.min(1, -this.velocity.x / 20));
+          maxWallImpact = Math.max(maxWallImpact, Math.min(1, -this.velocity.x / 20));
           this.velocity.x = -this.velocity.x * 0.3;
         }
       }
     }
 
-    return maxImpact;
+    return {
+      wallImpact: maxWallImpact,
+      propImpact: maxPropImpact,
+      propKind: hitPropKind,
+      propDamageMultiplier: hitPropMult,
+    };
   }
 
   private updateGearAndRpm(): void {

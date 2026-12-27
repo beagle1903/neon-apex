@@ -42,6 +42,7 @@
           <kbd>T</kbd><span>Time of Day</span>
           <kbd>R</kbd><span>Reset to Road</span>
           <kbd>M</kbd><span>Mute Audio</span>
+          <kbd>ESC / O</kbd><span>Pause &amp; Settings</span>
         </div>
       </div>
 
@@ -89,6 +90,105 @@
         </div>
       </div>
     </div>
+
+    <dialog id="settings-dialog" class="settings-dialog" closedby="any" aria-labelledby="settings-title">
+      <div class="settings-header">
+        <div class="settings-title-group">
+          <h1 id="settings-title" class="settings-title">PAUSED &amp; SETTINGS</h1>
+          <span id="settings-preset-badge" class="settings-chip">HIGH</span>
+          <span id="settings-fps" class="settings-chip fps">60 FPS</span>
+        </div>
+        <button type="button" id="settings-close" class="settings-icon-btn" aria-label="Close settings">
+          ✕
+        </button>
+      </div>
+
+      <div class="settings-body">
+        <section class="settings-section">
+          <div class="settings-section-label">GRAPHICS PRESET</div>
+          <div class="segmented-row preset-row">
+            <button type="button" class="seg-btn" data-setting="preset" data-value="low">Low</button>
+            <button type="button" class="seg-btn" data-setting="preset" data-value="medium">Medium</button>
+            <button type="button" class="seg-btn" data-setting="preset" data-value="high">High</button>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <div class="settings-section-label">RENDERING &amp; WORLD DENSITY</div>
+
+          <div class="setting-row">
+            <span class="setting-name">Shadow Quality</span>
+            <div class="segmented-row">
+              <button type="button" class="seg-btn" data-setting="shadowQuality" data-value="off">Off</button>
+              <button type="button" class="seg-btn" data-setting="shadowQuality" data-value="low">1024</button>
+              <button type="button" class="seg-btn" data-setting="shadowQuality" data-value="high">2048</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <span class="setting-name">Draw Distance</span>
+            <div class="segmented-row">
+              <button type="button" class="seg-btn" data-setting="viewRadius" data-value="2">Near (2)</button>
+              <button type="button" class="seg-btn" data-setting="viewRadius" data-value="3">Med (3)</button>
+              <button type="button" class="seg-btn" data-setting="viewRadius" data-value="4">Far (4)</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <span class="setting-name">Resolution Scale</span>
+            <div class="segmented-row">
+              <button type="button" class="seg-btn" data-setting="maxDpr" data-value="1">1.0×</button>
+              <button type="button" class="seg-btn" data-setting="maxDpr" data-value="1.5">1.5×</button>
+              <button type="button" class="seg-btn" data-setting="maxDpr" data-value="2">2.0×</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <span class="setting-name">Traffic Density</span>
+            <div class="segmented-row">
+              <button type="button" class="seg-btn" data-setting="trafficDensity" data-value="low">Low</button>
+              <button type="button" class="seg-btn" data-setting="trafficDensity" data-value="normal">Normal</button>
+              <button type="button" class="seg-btn" data-setting="trafficDensity" data-value="high">High</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <span class="setting-name">Pedestrian Density</span>
+            <div class="segmented-row">
+              <button type="button" class="seg-btn" data-setting="pedestrianDensity" data-value="low">Low</button>
+              <button type="button" class="seg-btn" data-setting="pedestrianDensity" data-value="normal">Normal</button>
+              <button type="button" class="seg-btn" data-setting="pedestrianDensity" data-value="high">High</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <span class="setting-name">Weather &amp; Particles</span>
+            <div class="segmented-row">
+              <button type="button" class="seg-btn" data-setting="weatherDensity" data-value="low">Low</button>
+              <button type="button" class="seg-btn" data-setting="weatherDensity" data-value="normal">Normal</button>
+              <button type="button" class="seg-btn" data-setting="weatherDensity" data-value="high">High</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <div class="settings-section-label">GAMEPLAY</div>
+          <label class="setting-row toggle-row" for="settings-police-toggle">
+            <span class="setting-name">Police Chases</span>
+            <span class="toggle-control">
+              <span id="settings-police-status" class="toggle-status is-on">ON</span>
+              <input type="checkbox" id="settings-police-toggle" class="toggle-input" checked />
+              <span class="toggle-track" aria-hidden="true"></span>
+            </span>
+          </label>
+        </section>
+      </div>
+
+      <div class="settings-footer">
+        <button type="button" id="settings-reset" class="btn-secondary">Reset Defaults</button>
+        <button type="button" id="settings-resume" class="btn-primary" autofocus>Resume Driving</button>
+      </div>
+    </dialog>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

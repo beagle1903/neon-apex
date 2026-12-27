@@ -58,6 +58,8 @@ export class AmbientLifeSystem {
 
   private readonly traffic: TrafficCar[] = [];
   private readonly trafficPoints: TrafficPoint[] = [];
+  private readonly activeTrafficPoints: TrafficPoint[] = [];
+  private activeTrafficCount = 0;
   private readonly boats: Sailboat[] = [];
   private readonly clouds: Cloud[] = [];
 
@@ -143,12 +145,37 @@ export class AmbientLifeSystem {
       this.roofSignMesh
     );
 
+    this.activeTrafficCount = count;
+    this.syncActiveTrafficPoints();
+    this.syncAllTrafficTransforms();
+
     this.spawnSailboats();
     this.spawnClouds();
   }
 
+  setDensity(multiplier: number): void {
+    const clamped = Math.max(0.15, Math.min(1, multiplier));
+    const nextCount = Math.max(4, Math.min(this.traffic.length, Math.round(this.traffic.length * clamped)));
+    this.activeTrafficCount = nextCount;
+    this.bodyMesh.count = nextCount;
+    this.cabinMesh.count = nextCount;
+    this.wheelMesh.count = nextCount * 4;
+    this.headMesh.count = nextCount * 2;
+    this.tailMesh.count = nextCount * 2;
+    this.roofSignMesh.count = nextCount;
+    this.syncActiveTrafficPoints();
+    this.syncAllTrafficTransforms();
+  }
+
   getTrafficPoints(): readonly TrafficPoint[] {
-    return this.trafficPoints;
+    return this.activeTrafficPoints;
+  }
+
+  private syncActiveTrafficPoints(): void {
+    this.activeTrafficPoints.length = 0;
+    for (let i = 0; i < this.activeTrafficCount; i++) {
+      this.activeTrafficPoints.push(this.trafficPoints[i]);
+    }
   }
 
   private buildTrafficData(): void {
@@ -365,10 +392,10 @@ export class AmbientLifeSystem {
     playerVel: THREE.Vector3
   ): number {
     let bumpImpact = 0;
-    const d = this.dummy;
     let tailColorDirty = false;
+    const activeCount = this.activeTrafficCount;
 
-    for (let i = 0; i < this.traffic.length; i++) {
+    for (let i = 0; i < activeCount; i++) {
       const car = this.traffic[i];
 
       let targetSpeed = car.cruiseSpeed;
@@ -387,7 +414,7 @@ export class AmbientLifeSystem {
       }
 
       if (targetSpeed > 0) {
-        for (let j = 0; j < this.traffic.length; j++) {
+        for (let j = 0; j < activeCount; j++) {
           if (i === j) continue;
           const other = this.traffic[j];
           if (other.axis !== car.axis || other.dir !== car.dir) continue;
@@ -458,67 +485,7 @@ export class AmbientLifeSystem {
         }
       }
 
-      // Write instanced transforms for body, cabin, wheels, headlights, taillights, and roof sign
-      const cosY = Math.cos(car.yaw);
-      const sinY = Math.sin(car.yaw);
-      const placeLocal = (lx: number, ly: number, lz: number, sx: number, sy: number, sz: number) => {
-        const wx = car.x + lx * cosY + lz * sinY;
-        const wz = car.z - lx * sinY + lz * cosY;
-        d.position.set(wx, car.y + ly, wz);
-        d.rotation.set(car.pitch, car.yaw, 0, 'YXZ');
-        d.scale.set(sx, sy, sz);
-        d.updateMatrix();
-      };
-
-      // Body
-      placeLocal(0, car.bodyY, 0, car.bodyW, car.bodyH, car.bodyL);
-      this.bodyMesh.setMatrixAt(i, d.matrix);
-
-      // Cabin / Window Band
-      placeLocal(0, car.cabinY, car.kind === 'van' ? -1.4 : 0.1, car.cabinW, car.cabinH, car.cabinL);
-      this.cabinMesh.setMatrixAt(i, d.matrix);
-
-      // Roof Sign (Taxi light / Bus destination LED)
-      if (car.hasRoofSign) {
-        if (car.kind === 'bus') {
-          placeLocal(0, 2.55, -car.bodyL * 0.5 - 0.04, 1.5, 0.28, 0.12);
-        } else {
-          placeLocal(0, 1.44, 0.05, 0.64, 0.22, 0.28);
-        }
-      } else {
-        d.scale.set(0, 0, 0);
-        d.updateMatrix();
-      }
-      this.roofSignMesh.setMatrixAt(i, d.matrix);
-
-      // 4 Wheels
-      const wxOff = car.bodyW * 0.5;
-      const wzOff = car.bodyL * 0.31;
-      const wScale = car.kind === 'bus' ? 1.25 : 1.0;
-      const wCoords: Array<[number, number]> = [
-        [-wxOff, -wzOff],
-        [wxOff, -wzOff],
-        [-wxOff, wzOff],
-        [wxOff, wzOff],
-      ];
-      for (let w = 0; w < 4; w++) {
-        placeLocal(wCoords[w][0], 0.36 * wScale, wCoords[w][1], wScale, wScale, wScale);
-        this.wheelMesh.setMatrixAt(i * 4 + w, d.matrix);
-      }
-
-      // Headlights & Taillights
-      const lxOff = car.bodyW * 0.34;
-      const frontZ = -car.bodyL * 0.5 - 0.04;
-      const rearZ = car.bodyL * 0.5 + 0.04;
-      const ly = car.kind === 'bus' ? 0.85 : 0.6;
-      for (let s = 0; s < 2; s++) {
-        const side = s === 0 ? -1 : 1;
-        placeLocal(side * lxOff, ly, frontZ, 0.34, 0.16, 0.08);
-        this.headMesh.setMatrixAt(i * 2 + s, d.matrix);
-
-        placeLocal(side * lxOff, ly + 0.04, rearZ, 0.38, 0.18, 0.08);
-        this.tailMesh.setMatrixAt(i * 2 + s, d.matrix);
-      }
+      this.writeTrafficTransform(i, car);
     }
 
     this.bodyMesh.instanceMatrix.needsUpdate = true;
@@ -548,5 +515,81 @@ export class AmbientLifeSystem {
     }
 
     return bumpImpact;
+  }
+
+  private syncAllTrafficTransforms(): void {
+    for (let i = 0; i < this.activeTrafficCount; i++) {
+      this.writeTrafficTransform(i, this.traffic[i]);
+    }
+    this.bodyMesh.instanceMatrix.needsUpdate = true;
+    this.cabinMesh.instanceMatrix.needsUpdate = true;
+    this.wheelMesh.instanceMatrix.needsUpdate = true;
+    this.headMesh.instanceMatrix.needsUpdate = true;
+    this.tailMesh.instanceMatrix.needsUpdate = true;
+    this.roofSignMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private writeTrafficTransform(i: number, car: TrafficCar): void {
+    const d = this.dummy;
+    const cosY = Math.cos(car.yaw);
+    const sinY = Math.sin(car.yaw);
+    const placeLocal = (lx: number, ly: number, lz: number, sx: number, sy: number, sz: number) => {
+      const wx = car.x + lx * cosY + lz * sinY;
+      const wz = car.z - lx * sinY + lz * cosY;
+      d.position.set(wx, car.y + ly, wz);
+      d.rotation.set(car.pitch, car.yaw, 0, 'YXZ');
+      d.scale.set(sx, sy, sz);
+      d.updateMatrix();
+    };
+
+    // Body
+    placeLocal(0, car.bodyY, 0, car.bodyW, car.bodyH, car.bodyL);
+    this.bodyMesh.setMatrixAt(i, d.matrix);
+
+    // Cabin / Window Band
+    placeLocal(0, car.cabinY, car.kind === 'van' ? -1.4 : 0.1, car.cabinW, car.cabinH, car.cabinL);
+    this.cabinMesh.setMatrixAt(i, d.matrix);
+
+    // Roof Sign (Taxi light / Bus destination LED)
+    if (car.hasRoofSign) {
+      if (car.kind === 'bus') {
+        placeLocal(0, 2.55, -car.bodyL * 0.5 - 0.04, 1.5, 0.28, 0.12);
+      } else {
+        placeLocal(0, 1.44, 0.05, 0.64, 0.22, 0.28);
+      }
+    } else {
+      d.scale.set(0, 0, 0);
+      d.updateMatrix();
+    }
+    this.roofSignMesh.setMatrixAt(i, d.matrix);
+
+    // 4 Wheels
+    const wxOff = car.bodyW * 0.5;
+    const wzOff = car.bodyL * 0.31;
+    const wScale = car.kind === 'bus' ? 1.25 : 1.0;
+    const wCoords: Array<[number, number]> = [
+      [-wxOff, -wzOff],
+      [wxOff, -wzOff],
+      [-wxOff, wzOff],
+      [wxOff, wzOff],
+    ];
+    for (let w = 0; w < 4; w++) {
+      placeLocal(wCoords[w][0], 0.36 * wScale, wCoords[w][1], wScale, wScale, wScale);
+      this.wheelMesh.setMatrixAt(i * 4 + w, d.matrix);
+    }
+
+    // Headlights & Taillights
+    const lxOff = car.bodyW * 0.34;
+    const frontZ = -car.bodyL * 0.5 - 0.04;
+    const rearZ = car.bodyL * 0.5 + 0.04;
+    const ly = car.kind === 'bus' ? 0.85 : 0.6;
+    for (let s = 0; s < 2; s++) {
+      const side = s === 0 ? -1 : 1;
+      placeLocal(side * lxOff, ly, frontZ, 0.34, 0.16, 0.08);
+      this.headMesh.setMatrixAt(i * 2 + s, d.matrix);
+
+      placeLocal(side * lxOff, ly + 0.04, rearZ, 0.38, 0.18, 0.08);
+      this.tailMesh.setMatrixAt(i * 2 + s, d.matrix);
+    }
   }
 }

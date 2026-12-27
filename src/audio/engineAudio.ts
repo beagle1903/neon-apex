@@ -9,6 +9,7 @@ export class EngineAudio {
   private windGain: GainNode | null = null;
 
   muted = false;
+  paused = false;
   private initialized = false;
 
   unlock(): void {
@@ -27,7 +28,7 @@ export class EngineAudio {
       this.ctx = ctx;
 
       const master = ctx.createGain();
-      master.gain.value = this.muted ? 0 : 0.28;
+      master.gain.value = this.muted || this.paused ? 0 : 0.28;
       master.connect(ctx.destination);
       this.masterGain = master;
 
@@ -114,34 +115,114 @@ export class EngineAudio {
 
   toggleMute(): boolean {
     this.muted = !this.muted;
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.28, this.ctx.currentTime, 0.04);
-    }
+    this.syncMasterGain();
     return this.muted;
   }
 
-  update(rpm: number, speedKmh: number, driftIntensity: number, isBoosting: boolean, onAsphalt: boolean): void {
+  setPaused(paused: boolean): void {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    this.syncMasterGain();
+  }
+
+  private syncMasterGain(): void {
+    if (this.masterGain && this.ctx) {
+      const target = this.muted || this.paused ? 0 : 0.28;
+      this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.04);
+    }
+  }
+
+  update(
+    rpm: number,
+    speedKmh: number,
+    driftIntensity: number,
+    isBoosting: boolean,
+    onAsphalt: boolean,
+    isSubmerged = false
+  ): void {
     if (!this.initialized || !this.ctx || !this.osc1 || !this.osc2 || !this.engineFilter || !this.engineGain) {
       return;
     }
 
     const now = this.ctx.currentTime;
-    const baseFreq = 52 + rpm * 135 + (isBoosting ? 28 : 0);
-    this.osc1.frequency.setTargetAtTime(baseFreq, now, 0.04);
-    this.osc2.frequency.setTargetAtTime(baseFreq * 0.502, now, 0.04);
+    const baseFreq = isSubmerged ? 38 : 52 + rpm * 135 + (isBoosting ? 28 : 0);
+    this.osc1.frequency.setTargetAtTime(baseFreq, now, 0.06);
+    this.osc2.frequency.setTargetAtTime(baseFreq * 0.502, now, 0.06);
 
-    const cutoff = 260 + rpm * 1250 + (isBoosting ? 700 : 0);
-    this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.05);
-    this.engineGain.gain.setTargetAtTime(0.14 + rpm * 0.12 + (isBoosting ? 0.08 : 0), now, 0.05);
+    const cutoff = isSubmerged ? 140 : 260 + rpm * 1250 + (isBoosting ? 700 : 0);
+    this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.06);
+    const gainTarget = isSubmerged ? 0.04 : 0.14 + rpm * 0.12 + (isBoosting ? 0.08 : 0);
+    this.engineGain.gain.setTargetAtTime(gainTarget, now, 0.06);
 
     if (this.screechGain) {
-      const targetScreech = onAsphalt ? driftIntensity * 0.16 : driftIntensity * 0.04;
+      const targetScreech = isSubmerged ? 0 : onAsphalt ? driftIntensity * 0.16 : driftIntensity * 0.04;
       this.screechGain.gain.setTargetAtTime(targetScreech, now, 0.05);
     }
 
     if (this.windGain) {
-      const windLevel = Math.max(0, (speedKmh - 50) / 180) * 0.22;
+      const windLevel = isSubmerged ? 0 : Math.max(0, (speedKmh - 50) / 180) * 0.22;
       this.windGain.gain.setTargetAtTime(windLevel, now, 0.08);
+    }
+  }
+
+  playWaterSplash(intensity = 0.8): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const clamped = Math.max(0.35, Math.min(1, intensity));
+
+    // Broadband splash noise swoosh sweeping downward
+    const len = Math.floor(this.ctx.sampleRate * 0.65);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const env = Math.sin(Math.min(1, i / (len * 0.12)) * Math.PI * 0.5) * Math.exp(-i / (len * 0.32));
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1150, now);
+    filter.frequency.exponentialRampToValueAtTime(240, now + 0.6);
+    filter.Q.value = 0.9;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.45 + clamped * 0.3, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(now);
+
+    // Muffled underwater sub-thump + rising bubble blips
+    const subOsc = this.ctx.createOscillator();
+    const subGain = this.ctx.createGain();
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(95, now);
+    subOsc.frequency.exponentialRampToValueAtTime(32, now + 0.35);
+    subGain.gain.setValueAtTime(0.32 * clamped, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    subOsc.connect(subGain);
+    subGain.connect(this.masterGain);
+    subOsc.start(now);
+    subOsc.stop(now + 0.4);
+
+    for (let b = 0; b < 5; b++) {
+      const t0 = now + 0.25 + b * 0.22 + Math.random() * 0.08;
+      const bOsc = this.ctx.createOscillator();
+      const bGain = this.ctx.createGain();
+      bOsc.type = 'sine';
+      const baseF = 180 + Math.random() * 140;
+      bOsc.frequency.setValueAtTime(baseF, t0);
+      bOsc.frequency.exponentialRampToValueAtTime(baseF * 2.1, t0 + 0.11);
+      bGain.gain.setValueAtTime(0.07, t0);
+      bGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.12);
+      bOsc.connect(bGain);
+      bGain.connect(this.masterGain);
+      bOsc.start(t0);
+      bOsc.stop(t0 + 0.13);
     }
   }
 

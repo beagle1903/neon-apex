@@ -22,6 +22,17 @@ import {
 import { FacadeMaterialSet, createBuildingFacadeMaterials } from './windowTexture';
 import { createBillboardMaterials, createHelipadMaterial } from './billboardTextures';
 
+export type PropKind = 'tree' | 'rock' | 'cactus';
+
+export interface PropCollider {
+  x: number;
+  z: number;
+  baseY: number;
+  topY: number;
+  radius: number;
+  kind: PropKind;
+}
+
 interface LoadedChunk {
   key: string;
   cx: number;
@@ -29,6 +40,7 @@ interface LoadedChunk {
   group: THREE.Group;
   gate: GateInfo | null;
   gateRing?: THREE.Mesh;
+  propColliders: PropCollider[];
 }
 
 export class ChunkManager {
@@ -87,8 +99,10 @@ export class ChunkManager {
   private readonly gateMatActive: THREE.MeshStandardMaterial;
   private readonly gateMatCollected: THREE.MeshStandardMaterial;
 
+  private viewRadius: number = WORLD_CONFIG.VIEW_RADIUS;
   private lastCenterCx = Number.NaN;
   private lastCenterCz = Number.NaN;
+  private readonly nearbyPropBuffer: PropCollider[] = [];
 
   constructor() {
     this.terrainMat = new THREE.MeshStandardMaterial({
@@ -262,9 +276,32 @@ export class ChunkManager {
     this.lastCenterCx = cx;
     this.lastCenterCz = cz;
 
-    for (let dz = -3; dz <= 3; dz++) {
-      for (let dx = -3; dx <= 3; dx++) {
+    const initR = Math.min(3, this.viewRadius);
+    for (let dz = -initR; dz <= initR; dz++) {
+      for (let dx = -initR; dx <= initR; dx++) {
         this.loadChunk(cx + dx, cz + dz);
+      }
+    }
+  }
+
+  setViewRadius(radius: number, playerX?: number, playerZ?: number): void {
+    const nextRadius = Math.max(1, Math.min(5, Math.round(radius)));
+    if (this.viewRadius === nextRadius) return;
+    this.viewRadius = nextRadius;
+
+    if (playerX === undefined || playerZ === undefined) return;
+
+    const cx = Math.floor(playerX / WORLD_CONFIG.CHUNK_SIZE);
+    const cz = Math.floor(playerZ / WORLD_CONFIG.CHUNK_SIZE);
+    this.lastCenterCx = cx;
+    this.lastCenterCz = cz;
+
+    // Immediately unload chunks beyond the new radius (fast shrink);
+    // expanding radius streams new chunks smoothly in update() to avoid frame stalls.
+    for (const [key, chunk] of this.chunks) {
+      if (Math.abs(chunk.cx - cx) > nextRadius || Math.abs(chunk.cz - cz) > nextRadius) {
+        this.disposeChunk(chunk);
+        this.chunks.delete(key);
       }
     }
   }
@@ -272,7 +309,7 @@ export class ChunkManager {
   update(playerX: number, playerZ: number, time: number, nightFactor: number): void {
     const cx = Math.floor(playerX / WORLD_CONFIG.CHUNK_SIZE);
     const cz = Math.floor(playerZ / WORLD_CONFIG.CHUNK_SIZE);
-    const r = WORLD_CONFIG.VIEW_RADIUS;
+    const r = this.viewRadius;
 
     if (cx !== this.lastCenterCx || cz !== this.lastCenterCz) {
       this.lastCenterCx = cx;
@@ -321,6 +358,23 @@ export class ChunkManager {
 
     this.gateMatActive.emissiveIntensity = 1.15 + Math.sin(time * 4) * 0.35;
     this.beaconMat.color.setHex(Math.sin(time * 3.4) > 0.2 ? 0xff2a2a : 0x550808);
+  }
+
+  getNearbyPropColliders(x: number, z: number): readonly PropCollider[] {
+    const out = this.nearbyPropBuffer;
+    out.length = 0;
+    const cx = Math.floor(x / WORLD_CONFIG.CHUNK_SIZE);
+    const cz = Math.floor(z / WORLD_CONFIG.CHUNK_SIZE);
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const chunk = this.chunks.get(`${cx + dx},${cz + dz}`);
+        if (!chunk || chunk.propColliders.length === 0) continue;
+        for (let i = 0; i < chunk.propColliders.length; i++) {
+          out.push(chunk.propColliders[i]);
+        }
+      }
+    }
+    return out;
   }
 
   checkGatePickup(playerX: number, playerY: number, playerZ: number): GateInfo | null {
@@ -447,11 +501,12 @@ export class ChunkManager {
     group.add(terrainMesh);
 
     const dummy = new THREE.Object3D();
+    const propColliders: PropCollider[] = [];
 
     if (chunkInCity) {
-      this.populateCityChunk(group, cx, cz, originX, originZ, size, dummy);
+      this.populateCityChunk(group, cx, cz, originX, originZ, size, dummy, propColliders);
     } else {
-      this.populateWildernessChunk(group, cx, cz, originX, originZ, size, dummy);
+      this.populateWildernessChunk(group, cx, cz, originX, originZ, size, dummy, propColliders);
     }
 
     const ramp = getChunkRamp(cx, cz);
@@ -471,7 +526,7 @@ export class ChunkManager {
     }
 
     this.group.add(group);
-    this.chunks.set(key, { key, cx, cz, group, gate, gateRing });
+    this.chunks.set(key, { key, cx, cz, group, gate, gateRing, propColliders });
   }
 
   private populateCityChunk(
@@ -481,7 +536,8 @@ export class ChunkManager {
     originX: number,
     originZ: number,
     size: number,
-    dummy: THREE.Object3D
+    dummy: THREE.Object3D,
+    propColliders: PropCollider[]
   ): void {
     const buildings = getBlockBuildings(cx, cz);
 
@@ -770,12 +826,21 @@ export class ChunkManager {
         if (Math.abs(tx) < 13) continue;
         const ty = getTerrainHeight(tx, tz);
         const sc = 0.78 + rng() * 0.75;
+        const yStretch = 0.9 + rng() * 0.4;
         dummy.position.set(tx, ty - 0.15, tz);
         dummy.rotation.set(0, rng() * Math.PI * 2, 0);
-        dummy.scale.set(sc, sc * (0.9 + rng() * 0.4), sc);
+        dummy.scale.set(sc, sc * yStretch, sc);
         dummy.updateMatrix();
         treeMats.push(dummy.matrix.clone());
         treeColors.push(parkPalette[Math.floor(rng() * parkPalette.length)]);
+        propColliders.push({
+          x: tx,
+          z: tz,
+          baseY: ty - 0.15,
+          topY: ty + 8.3 * sc * yStretch,
+          radius: 0.45 * sc,
+          kind: 'tree',
+        });
       }
       this.addMultiTierTrees(group, treeMats, treeColors);
     }
@@ -788,7 +853,8 @@ export class ChunkManager {
     originX: number,
     originZ: number,
     size: number,
-    dummy: THREE.Object3D
+    dummy: THREE.Object3D,
+    propColliders: PropCollider[]
   ): void {
     const seed = Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ 0x5f3759df;
     const rng = createRng(seed);
@@ -822,13 +888,22 @@ export class ChunkManager {
       const biome = getBiomeValue(wx, wz);
       if (wy < 32 && biome > -0.2 && rng() < 0.72) {
         const scale = 0.8 + rng() * 0.95;
+        const yStretch = 0.9 + rng() * 0.4;
         dummy.position.set(wx, wy - 0.15, wz);
         dummy.rotation.set(0, rng() * Math.PI * 2, 0);
-        dummy.scale.set(scale, scale * (0.9 + rng() * 0.4), scale);
+        dummy.scale.set(scale, scale * yStretch, scale);
         dummy.updateMatrix();
         treeMatrices.push(dummy.matrix.clone());
         const pal = wz < -920 ? alpinePalette : forestPalette;
         treeColors.push(pal[Math.floor(rng() * pal.length)]);
+        propColliders.push({
+          x: wx,
+          z: wz,
+          baseY: wy - 0.15,
+          topY: wy + 8.3 * scale * yStretch,
+          radius: 0.45 * scale,
+          kind: 'tree',
+        });
       } else if (biome <= -0.25 && wy < 24 && rng() < 0.52) {
         // Red-rock canyon Saguaro cacti
         const scale = 0.8 + rng() * 0.7;
@@ -837,6 +912,14 @@ export class ChunkManager {
         dummy.scale.setScalar(scale);
         dummy.updateMatrix();
         cactusMatrices.push(dummy.matrix.clone());
+        propColliders.push({
+          x: wx,
+          z: wz,
+          baseY: wy - 0.1,
+          topY: wy + 4.3 * scale,
+          radius: 0.48 * scale,
+          kind: 'cactus',
+        });
       } else if (rng() < 0.5) {
         const scale = 0.7 + rng() * 2.0;
         dummy.position.set(wx, wy + scale * 0.2, wz);
@@ -844,6 +927,14 @@ export class ChunkManager {
         dummy.scale.set(scale * 1.25, scale * 0.85, scale);
         dummy.updateMatrix();
         rockMatrices.push(dummy.matrix.clone());
+        propColliders.push({
+          x: wx,
+          z: wz,
+          baseY: wy - scale * 1.0,
+          topY: wy + scale * 1.45,
+          radius: 1.45 * scale,
+          kind: 'rock',
+        });
       }
     }
 
