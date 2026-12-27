@@ -36,6 +36,11 @@ export class Input {
     this.justPressed.clear();
   }
 
+  clear(): void {
+    this.down.clear();
+    this.justPressed.clear();
+  }
+
   destroy(): void {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);

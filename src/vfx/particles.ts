@@ -15,6 +15,8 @@ export class ParticleSystem {
   readonly group = new THREE.Group();
 
   private readonly maxParticles = 240;
+  private activeMaxParticles = 240;
+  private density = 1;
   private readonly particles: Particle[] = [];
   private readonly mesh: THREE.InstancedMesh;
   private readonly dummy = new THREE.Object3D();
@@ -22,6 +24,7 @@ export class ParticleSystem {
 
   // Pooled skid marks
   private readonly maxSkids = 260;
+  private activeMaxSkids = 260;
   private readonly skidMesh: THREE.InstancedMesh;
   private skidCursor = 0;
 
@@ -34,6 +37,7 @@ export class ParticleSystem {
     });
     this.mesh = new THREE.InstancedMesh(geo, mat, this.maxParticles);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.frustumCulled = false;
 
     const zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
     const white = new THREE.Color(0xffffff);
@@ -64,10 +68,45 @@ export class ParticleSystem {
     });
     this.skidMesh = new THREE.InstancedMesh(skidGeo, skidMat, this.maxSkids);
     this.skidMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.skidMesh.frustumCulled = false;
     for (let i = 0; i < this.maxSkids; i++) {
       this.skidMesh.setMatrixAt(i, zeroMatrix);
     }
     this.group.add(this.skidMesh);
+  }
+
+  setDensity(multiplier: number): void {
+    const clamped = Math.max(0.2, Math.min(1, multiplier));
+    this.density = clamped;
+
+    const nextParticles = Math.max(32, Math.min(this.maxParticles, Math.round(this.maxParticles * clamped)));
+    const nextSkids = Math.max(48, Math.min(this.maxSkids, Math.round(this.maxSkids * clamped)));
+
+    if (nextParticles < this.activeMaxParticles) {
+      this.dummy.scale.set(0, 0, 0);
+      this.dummy.updateMatrix();
+      for (let i = nextParticles; i < this.activeMaxParticles; i++) {
+        this.particles[i].active = false;
+        this.mesh.setMatrixAt(i, this.dummy.matrix);
+      }
+      this.mesh.instanceMatrix.needsUpdate = true;
+    }
+
+    this.activeMaxParticles = nextParticles;
+    this.mesh.count = nextParticles;
+    this.cursor = this.cursor % nextParticles;
+
+    this.activeMaxSkids = nextSkids;
+    this.skidMesh.count = nextSkids;
+    this.skidCursor = this.skidCursor % nextSkids;
+  }
+
+  getActiveLimits(): { maxParticles: number; maxSkids: number; density: number } {
+    return {
+      maxParticles: this.activeMaxParticles,
+      maxSkids: this.activeMaxSkids,
+      density: this.density,
+    };
   }
 
   spawnPuff(
@@ -83,7 +122,7 @@ export class ParticleSystem {
     maxAge = 0.65
   ): void {
     const p = this.particles[this.cursor];
-    this.cursor = (this.cursor + 1) % this.maxParticles;
+    this.cursor = (this.cursor + 1) % this.activeMaxParticles;
 
     p.active = true;
     p.pos.set(x, y, z);
@@ -96,7 +135,7 @@ export class ParticleSystem {
   }
 
   spawnLandingBurst(x: number, y: number, z: number, intensity: number): void {
-    const count = Math.floor(8 + intensity * 10);
+    const count = Math.max(3, Math.round((8 + intensity * 10) * this.density));
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2 + Math.random() * 0.3;
       const spd = 2.5 + Math.random() * 4.5 * intensity;
@@ -115,19 +154,82 @@ export class ParticleSystem {
     }
   }
 
+  spawnWaterSplash(x: number, waterY: number, z: number, intensity = 1): void {
+    const count = Math.max(6, Math.round((20 + intensity * 14) * this.density));
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + Math.random() * 0.4;
+      const radius = 0.6 + Math.random() * 1.4;
+      const spd = 3.2 + Math.random() * 6.5 * Math.max(0.5, intensity);
+      const isFoam = i % 3 === 0;
+      this.spawnPuff(
+        x + Math.cos(a) * radius,
+        waterY + 0.15,
+        z + Math.sin(a) * radius,
+        Math.cos(a) * spd,
+        4.2 + Math.random() * 5.2 * Math.max(0.6, intensity),
+        Math.sin(a) * spd,
+        isFoam ? 0xf0f9ff : 0x7dd3fc,
+        isFoam ? 0.5 : 0.38,
+        isFoam ? 1.85 : 1.35,
+        0.75 + Math.random() * 0.45
+      );
+    }
+  }
+
+  spawnWaterBubble(x: number, waterY: number, z: number): void {
+    this.spawnPuff(
+      x + (Math.random() - 0.5) * 2.2,
+      waterY + 0.08,
+      z + (Math.random() - 0.5) * 2.6,
+      (Math.random() - 0.5) * 1.4,
+      1.1 + Math.random() * 1.5,
+      (Math.random() - 0.5) * 1.4,
+      Math.random() < 0.5 ? 0xe0f2fe : 0xbae6fd,
+      0.26,
+      1.05,
+      0.7 + Math.random() * 0.35
+    );
+  }
+
+  spawnPropDebris(x: number, y: number, z: number, kind: 'tree' | 'rock' | 'cactus', intensity: number): void {
+    const count = Math.max(2, Math.round(Math.min(12, 4 + Math.round(intensity * 8)) * this.density));
+    const palette =
+      kind === 'rock'
+        ? [0x94a3b8, 0xa89078, 0x78716c]
+        : kind === 'cactus'
+          ? [0x4d7c0f, 0x3f7a44, 0x84cc16]
+          : [0x6b4423, 0x2d6a4f, 0x4b8f4c];
+
+    for (let i = 0; i < count; i++) {
+      const color = palette[i % palette.length];
+      this.spawnPuff(
+        x + (Math.random() - 0.5) * 1.1,
+        y + 0.25 + Math.random() * 0.5,
+        z + (Math.random() - 0.5) * 1.1,
+        (Math.random() - 0.5) * (6 + intensity * 6),
+        2.0 + Math.random() * 3.8,
+        (Math.random() - 0.5) * (6 + intensity * 6),
+        color,
+        0.22,
+        0.55,
+        0.48 + Math.random() * 0.25
+      );
+    }
+  }
+
   addSkidMark(x: number, y: number, z: number, yaw: number): void {
     this.dummy.position.set(x, y + 0.04, z);
     this.dummy.rotation.set(0, yaw, 0);
     this.dummy.scale.set(1, 1, 1);
     this.dummy.updateMatrix();
     this.skidMesh.setMatrixAt(this.skidCursor, this.dummy.matrix);
-    this.skidCursor = (this.skidCursor + 1) % this.maxSkids;
+    this.skidCursor = (this.skidCursor + 1) % this.activeMaxSkids;
     this.skidMesh.instanceMatrix.needsUpdate = true;
   }
 
   update(dt: number): void {
     let anyChanged = false;
-    for (let i = 0; i < this.maxParticles; i++) {
+    for (let i = 0; i < this.activeMaxParticles; i++) {
       const p = this.particles[i];
       if (!p.active) continue;
 

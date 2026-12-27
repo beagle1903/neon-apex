@@ -40,12 +40,13 @@ export class ChaseCamera {
         car.position.y + 1.55,
         car.position.z + Math.cos(angle) * radius
       );
-      const groundH = sampleSurface(this.desiredPos.x, this.desiredPos.z).height;
-      if (this.desiredPos.y < groundH + 1.1) {
-        this.desiredPos.y = groundH + 1.1;
+      const s = sampleSurface(this.desiredPos.x, this.desiredPos.z);
+      const minY = Math.max(s.height, s.waterSurfaceY ?? -Infinity) + 1.3;
+      if (this.desiredPos.y < minY) {
+        this.desiredPos.y = minY;
       }
-      this.desiredLook.set(car.position.x, car.position.y + 0.35, car.position.z);
-    } else if (this.mode === 'hood') {
+      this.desiredLook.set(car.position.x, Math.max(car.position.y + 0.35, car.isSubmerged ? car.submergedWaterY - 0.5 : -Infinity), car.position.z);
+    } else if (this.mode === 'hood' && !car.isSubmerged) {
       this.desiredPos
         .copy(car.position)
         .addScaledVector(fwd, 0.35)
@@ -59,23 +60,25 @@ export class ChaseCamera {
       const height = this.mode === 'far' ? 5.2 : 3.35;
       const steerLead = -car.steerAngle * 2.2;
 
+      const anchorY = car.isSubmerged ? Math.max(car.position.y, car.submergedWaterY) : car.position.y;
       this.desiredPos
-        .copy(car.position)
+        .set(car.position.x, anchorY, car.position.z)
         .addScaledVector(fwd, -dist)
         .addScaledVector(right, steerLead * 0.45);
       this.desiredPos.y += height;
 
-      // Prevent camera from dipping below terrain
-      const groundH = sampleSurface(this.desiredPos.x, this.desiredPos.z).height;
-      if (this.desiredPos.y < groundH + 1.4) {
-        this.desiredPos.y = groundH + 1.4;
+      // Prevent camera from dipping below terrain or water surface
+      const s = sampleSurface(this.desiredPos.x, this.desiredPos.z);
+      const minFloor = Math.max(s.height, s.waterSurfaceY ?? -Infinity, car.isSubmerged ? car.submergedWaterY : -Infinity);
+      if (this.desiredPos.y < minFloor + 1.5) {
+        this.desiredPos.y = minFloor + 1.5;
       }
 
       this.desiredLook
         .copy(car.position)
-        .addScaledVector(fwd, 6.5)
+        .addScaledVector(fwd, car.isSubmerged ? 1.5 : 6.5)
         .addScaledVector(right, steerLead * 0.35);
-      this.desiredLook.y += 1.05;
+      this.desiredLook.y += car.isSubmerged ? 0.25 : 1.05;
     }
 
     if (!this.initialized) {
@@ -83,10 +86,15 @@ export class ChaseCamera {
       this.currentLook.copy(this.desiredLook);
       this.initialized = true;
     } else {
-      const posLerp = this.mode === 'hood' ? 1 : 1 - Math.exp(-7.5 * dt);
-      const lookLerp = this.mode === 'hood' ? 1 : 1 - Math.exp(-11 * dt);
+      const posLerp = this.mode === 'hood' && !car.isSubmerged ? 1 : 1 - Math.exp(-7.5 * dt);
+      const lookLerp = this.mode === 'hood' && !car.isSubmerged ? 1 : 1 - Math.exp(-11 * dt);
       this.currentPos.lerp(this.desiredPos, posLerp);
       this.currentLook.lerp(this.desiredLook, lookLerp);
+
+      // Keep camera safely above the water plane even during lerp transitions
+      if (car.isSubmerged && this.currentPos.y < car.submergedWaterY + 1.35) {
+        this.currentPos.y = car.submergedWaterY + 1.35;
+      }
     }
 
     // Dynamic FOV for crisp sense of speed

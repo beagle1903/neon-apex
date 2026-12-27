@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SHADOW_MAP_SIZES, ShadowQuality } from '../game/settings';
 
 export class SkySystem {
   readonly sunLight: THREE.DirectionalLight;
@@ -152,6 +153,20 @@ export class SkySystem {
     });
     this.stars = new THREE.Points(starGeo, starMat);
     scene.add(this.stars);
+  }
+
+  setShadowQuality(quality: ShadowQuality): void {
+    const enabled = quality !== 'off';
+    this.sunLight.castShadow = enabled;
+    if (!enabled) return;
+
+    const targetSize = SHADOW_MAP_SIZES[quality];
+    if (this.sunLight.shadow.mapSize.width !== targetSize) {
+      this.sunLight.shadow.map?.dispose();
+      this.sunLight.shadow.map = null;
+      this.sunLight.shadow.mapSize.set(targetSize, targetSize);
+      this.sunLight.shadow.needsUpdate = true;
+    }
   }
 
   private setupEnvironmentMap(renderer: THREE.WebGLRenderer): void {

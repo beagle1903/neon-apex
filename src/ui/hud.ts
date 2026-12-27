@@ -120,17 +120,19 @@ export class Hud {
     this.raceEl.textContent = `LAP ${race.lapNumber}  •  CP ${race.checkpointIndex}/${race.totalCheckpoints}  •  ${formatLapTime(race.lapTimeSec)}${bestText}`;
 
     const surfaceLabel =
-      car.groundedCount === 0
-        ? 'AIRBORNE'
-        : car.surface === 'road'
-          ? 'ASPHALT'
-          : car.surface === 'bridge'
-            ? 'BRIDGE DECK'
-            : car.surface === 'sidewalk'
-              ? 'SIDEWALK'
-              : car.surface === 'ramp'
-                ? 'STUNT RAMP'
-                : car.surface.toUpperCase();
+      car.isSubmerged
+        ? 'SUBMERGED'
+        : car.groundedCount === 0
+          ? 'AIRBORNE'
+          : car.surface === 'road'
+            ? 'ASPHALT'
+            : car.surface === 'bridge'
+              ? 'BRIDGE DECK'
+              : car.surface === 'sidewalk'
+                ? 'SIDEWALK'
+                : car.surface === 'ramp'
+                  ? 'STUNT RAMP'
+                  : car.surface.toUpperCase();
     this.surfaceEl.textContent = surfaceLabel;
     this.timeEl.textContent = timeLabel;
     this.fpsEl.textContent = `${fps} FPS`;

@@ -49,6 +49,13 @@ export interface SurfaceSample {
   height: number;
   surface: SurfaceType;
   roadSignedDist: number;
+  waterSurfaceY: number | null;
+}
+
+export const POND_WATER_Y = CITY_CONFIG.GROUND_Y - 0.65;
+
+export function getCentralParkPondDist(x: number, z: number): number {
+  return Math.hypot((x - 0) * 0.9, (z - 160) * 1.15);
 }
 
 // Smooth winding highway centerline x(z) that connects straight into x=0 at the city gates & bridge
@@ -127,9 +134,9 @@ export function getTerrainHeight(x: number, z: number): number {
   if (cityMask > 0.995 && bayMask < 0.01) {
     // Central Park gentle rolling lawns & reflecting pond
     if (x > -66 && x < 66 && z > 94 && z < 226) {
-      const pondDist = Math.hypot((x - 0) * 0.9, (z - 160) * 1.15);
+      const pondDist = getCentralParkPondDist(x, z);
       if (pondDist < 26) {
-        const dip = (1 - smoothstep(14, 26, pondDist)) * 2.4;
+        const dip = (1 - smoothstep(14, 26, pondDist)) * 3.6;
         return CITY_CONFIG.GROUND_Y - dip;
       }
       const parkHill = Math.sin(x * 0.06) * Math.cos(z * 0.05) * 1.2;
@@ -291,7 +298,7 @@ export function sampleSurface(x: number, z: number): SurfaceSample {
   // 1. Check Golden Bay Suspension Bridge deck first
   const bridgeH = getBridgeHeight(x, z);
   if (bridgeH !== null && bridgeH > terrainY - 0.5) {
-    return { height: bridgeH, surface: 'bridge', roadSignedDist: x - CITY_CONFIG.BRIDGE_X };
+    return { height: bridgeH, surface: 'bridge', roadSignedDist: x - CITY_CONFIG.BRIDGE_X, waterSurfaceY: null };
   }
 
   // 2. Check stunt ramps in current & neighboring chunks
@@ -315,25 +322,29 @@ export function sampleSurface(x: number, z: number): SurfaceSample {
   }
 
   if (onRamp) {
-    return { height: bestH, surface: 'ramp', roadSignedDist };
+    return { height: bestH, surface: 'ramp', roadSignedDist, waterSurfaceY: null };
   }
 
-  // 3. Water surface clamp (shallow bay splash / safe bounce)
+  // 3. Coastal Bay sea water detection (return true seabed depth + water surface elevation)
   if (bestH < CITY_CONFIG.WATER_Y) {
-    return { height: CITY_CONFIG.WATER_Y, surface: 'water', roadSignedDist };
+    return { height: bestH, surface: 'water', roadSignedDist, waterSurfaceY: CITY_CONFIG.WATER_Y };
   }
 
   // 4. Inside City Bounds
   if (isInCityBounds(x, z)) {
-    // Central Park grass
+    // Central Park pond & lawns
     if (x > -66 && x < 66 && z > 94 && z < 226) {
-      return { height: bestH, surface: 'grass', roadSignedDist };
+      const pondDist = getCentralParkPondDist(x, z);
+      if (pondDist < 21.5 && bestH < POND_WATER_Y - 0.05) {
+        return { height: bestH, surface: 'water', roadSignedDist, waterSurfaceY: POND_WATER_Y };
+      }
+      return { height: bestH, surface: 'grass', roadSignedDist, waterSurfaceY: null };
     }
     const grid = sampleCityGrid(x, z);
     if (grid.isRoad) {
-      return { height: bestH, surface: 'road', roadSignedDist: 0 };
+      return { height: bestH, surface: 'road', roadSignedDist: 0, waterSurfaceY: null };
     }
-    return { height: bestH, surface: 'sidewalk', roadSignedDist: 10 };
+    return { height: bestH, surface: 'sidewalk', roadSignedDist: 10, waterSurfaceY: null };
   }
 
   // 5. Wilderness surface classification
@@ -354,7 +365,7 @@ export function sampleSurface(x: number, z: number): SurfaceSample {
     }
   }
 
-  return { height: bestH, surface, roadSignedDist };
+  return { height: bestH, surface, roadSignedDist, waterSurfaceY: null };
 }
 
 export function getSurfaceNormal(x: number, z: number, out = new THREE.Vector3()): THREE.Vector3 {

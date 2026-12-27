@@ -18,6 +18,7 @@ export class PedestrianSystem {
   readonly group = new THREE.Group();
 
   private readonly peds: Pedestrian[] = [];
+  private activeCount = 0;
   private readonly headMesh: THREE.InstancedMesh;
   private readonly torsoMesh: THREE.InstancedMesh;
   private readonly legLMesh: THREE.InstancedMesh;
@@ -108,6 +109,11 @@ export class PedestrianSystem {
     this.legLMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.legRMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
+    this.headMesh.frustumCulled = false;
+    this.torsoMesh.frustumCulled = false;
+    this.legLMesh.frustumCulled = false;
+    this.legRMesh.frustumCulled = false;
+
     this.torsoMesh.castShadow = true;
 
     const skinPalette = [0xf5d0b5, 0xe8b496, 0xc68b59, 0x8d5524, 0xf1c27d];
@@ -131,13 +137,27 @@ export class PedestrianSystem {
     }
 
     this.group.add(this.headMesh, this.torsoMesh, this.legLMesh, this.legRMesh);
+    this.activeCount = count;
+    this.syncAllPedTransforms(0);
+  }
+
+  setDensity(multiplier: number): void {
+    const clamped = Math.max(0.15, Math.min(1, multiplier));
+    const nextCount = Math.max(8, Math.min(this.peds.length, Math.round(this.peds.length * clamped)));
+    this.activeCount = nextCount;
+    this.headMesh.count = nextCount;
+    this.torsoMesh.count = nextCount;
+    this.legLMesh.count = nextCount;
+    this.legRMesh.count = nextCount;
+    this.syncAllPedTransforms(0);
+    this.headMesh.computeBoundingSphere();
+    this.torsoMesh.computeBoundingSphere();
+    this.legLMesh.computeBoundingSphere();
+    this.legRMesh.computeBoundingSphere();
   }
 
   update(dt: number, time: number, playerPos: THREE.Vector3): void {
-    const baseY = CITY_CONFIG.GROUND_Y + 0.16;
-    const d = this.dummy;
-
-    for (let i = 0; i < this.peds.length; i++) {
+    for (let i = 0; i < this.activeCount; i++) {
       const p = this.peds[i];
 
       // Walk forward along sidewalk
@@ -161,7 +181,17 @@ export class PedestrianSystem {
         targetDodge = pushSign * 2.2;
       }
       p.dodgeOffset += (targetDodge - p.dodgeOffset) * Math.min(1, dt * 8);
+    }
 
+    this.syncAllPedTransforms(time);
+  }
+
+  private syncAllPedTransforms(time: number): void {
+    const baseY = CITY_CONFIG.GROUND_Y + 0.16;
+    const d = this.dummy;
+
+    for (let i = 0; i < this.activeCount; i++) {
+      const p = this.peds[i];
       const wx = p.axis === 'z' ? p.x + p.dodgeOffset : p.x;
       const wz = p.axis === 'x' ? p.z + p.dodgeOffset : p.z;
       const yaw =

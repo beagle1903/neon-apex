@@ -14,6 +14,8 @@ import { EngineAudio } from '../audio/engineAudio';
 import { ChaseCamera } from '../camera/chaseCamera';
 import { Hud } from '../ui/hud';
 import { Minimap } from '../ui/minimap';
+import { SettingsMenu } from '../ui/settingsMenu';
+import { DENSITY_MULTIPLIERS, GameSettings, SettingsStore } from './settings';
 
 export class DrivingGame {
   private readonly renderer: THREE.WebGLRenderer;
@@ -33,12 +35,21 @@ export class DrivingGame {
   private readonly chaseCam: ChaseCamera;
   private readonly hud: Hud;
   private readonly minimap: Minimap;
+  private readonly settingsStore: SettingsStore;
+  private readonly settingsMenu: SettingsMenu;
+
+  private viewportWidth = window.innerWidth;
+  private viewportHeight = window.innerHeight;
+  private isPaused = false;
+  private skipMenuOpenFrames = 0;
 
   private elapsed = 0;
   private particleTimer = 0;
   private skidTimer = 0;
   private smokeTimer = 0;
+  private bubbleTimer = 0;
   private wreckResetTimer = 0;
+  private submergedResetTimer = 0;
 
   // City Circuit racing state
   private nextCheckpointIdx = 0;
@@ -91,6 +102,19 @@ export class DrivingGame {
     this.chaseCam = new ChaseCamera();
     this.hud = new Hud();
     this.minimap = new Minimap();
+    this.settingsStore = new SettingsStore();
+    this.settingsMenu = new SettingsMenu(this.settingsStore, (open) => {
+      this.isPaused = open;
+      this.audio.setPaused(open);
+      this.input.clear();
+      if (!open) {
+        // Prevent the Escape key that closed the dialog from re-opening it on the same tick
+        this.skipMenuOpenFrames = 2;
+      }
+    });
+
+    this.applySettings(this.settingsStore.get(), true);
+    this.settingsStore.subscribe((next) => this.applySettings(next, false));
 
     this.chunks.initAround(this.carPhysics.position.x, this.carPhysics.position.z);
     this.carMesh.sync(this.carPhysics, this.sky.nightFactor, 0);
@@ -102,14 +126,77 @@ export class DrivingGame {
   }
 
   resize(width: number, height: number): void {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.viewportWidth = width;
+    this.viewportHeight = height;
+    const dpr = Math.min(window.devicePixelRatio || 1, this.settingsStore.get().maxDpr);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / Math.max(1, height);
     this.camera.updateProjectionMatrix();
   }
 
+  private applySettings(settings: Readonly<GameSettings>, isInit: boolean): void {
+    // 1. Resolution scale (maxDpr)
+    const dpr = Math.min(window.devicePixelRatio || 1, settings.maxDpr);
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(this.viewportWidth, this.viewportHeight, false);
+
+    // 2. Shadow quality (Off / 1024 / 2048)
+    const shadowsEnabled = settings.shadowQuality !== 'off';
+    const shadowToggled = this.renderer.shadowMap.enabled !== shadowsEnabled;
+    this.renderer.shadowMap.enabled = shadowsEnabled;
+    this.sky.setShadowQuality(settings.shadowQuality);
+    if (shadowToggled && !isInit) {
+      this.renderer.shadowMap.needsUpdate = true;
+      const seen = new Set<THREE.Material>();
+      this.scene.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const mat of mats) {
+            if (mat && !seen.has(mat) && 'roughness' in mat) {
+              seen.add(mat);
+              mat.needsUpdate = true;
+            }
+          }
+        }
+      });
+    }
+
+    // 3. Chunk draw distance (viewRadius)
+    if (isInit) {
+      this.chunks.setViewRadius(settings.viewRadius);
+    } else {
+      this.chunks.setViewRadius(
+        settings.viewRadius,
+        this.carPhysics.position.x,
+        this.carPhysics.position.z
+      );
+    }
+
+    // 4. Ambient traffic, pedestrian & particle density scaling
+    this.ambientLife.setDensity(DENSITY_MULTIPLIERS[settings.trafficDensity]);
+    this.pedestrians.setDensity(DENSITY_MULTIPLIERS[settings.pedestrianDensity]);
+    this.particles.setDensity(DENSITY_MULTIPLIERS[settings.weatherDensity]);
+  }
+
   update(dt: number): void {
+    // Pause & Settings Menu toggle (Esc or O)
+    if (this.isPaused) {
+      if (this.input.wasPressed('KeyO')) {
+        this.settingsMenu.close();
+      }
+      this.input.endFrame();
+      return;
+    }
+
+    if (this.skipMenuOpenFrames > 0) {
+      this.skipMenuOpenFrames--;
+    } else if (this.input.wasPressed('Escape') || this.input.wasPressed('KeyO')) {
+      this.settingsMenu.open();
+      this.input.endFrame();
+      return;
+    }
+
     this.elapsed += dt;
     if (this.lapRunning) {
       this.lapTimeSec += dt;
@@ -139,9 +226,20 @@ export class DrivingGame {
       }
     }
 
+    // Handle automatic roadside recovery after sinking in water
+    if (this.submergedResetTimer > 0) {
+      this.submergedResetTimer -= dt;
+      if (this.submergedResetTimer <= 0) {
+        this.carPhysics.resetToRoad();
+        this.chaseCam.snap(this.camera, this.carPhysics);
+        this.hud.showToast('RECOVERED TO ROADSIDE');
+      }
+    }
+
     // Action keys
     if (this.input.wasPressed('KeyR')) {
       this.wreckResetTimer = 0;
+      this.submergedResetTimer = 0;
       this.carPhysics.resetToRoad();
       this.chaseCam.snap(this.camera, this.carPhysics);
       this.hud.showToast('RESET & REPAIRED');
@@ -178,7 +276,26 @@ export class DrivingGame {
     const handbrake = this.input.isDown('Space');
     const boost = this.input.isDown('ShiftLeft') || this.input.isDown('ShiftRight');
 
-    const events = this.carPhysics.update(dt, { throttle, steer, handbrake, boost });
+    const nearbyProps = this.chunks.getNearbyPropColliders(
+      this.carPhysics.position.x,
+      this.carPhysics.position.z
+    );
+    const events = this.carPhysics.update(dt, { throttle, steer, handbrake, boost }, nearbyProps);
+
+    // Water submersion splash, audio & roadside recovery countdown
+    if (events.submergedTriggered) {
+      this.wreckResetTimer = 0;
+      this.submergedResetTimer = 2.2;
+      const entryIntensity = Math.min(1, Math.max(0.45, this.carPhysics.speedKmh / 90));
+      this.particles.spawnWaterSplash(
+        this.carPhysics.position.x,
+        this.carPhysics.submergedWaterY,
+        this.carPhysics.position.z,
+        entryIntensity
+      );
+      this.audio.playWaterSplash(entryIntensity);
+      this.hud.showToast('SUBMERGED — RECOVERING TO ROADSIDE...', true);
+    }
 
     // Impact & stunt feedback
     if (events.landedImpact > 0.12) {
@@ -205,11 +322,31 @@ export class DrivingGame {
     );
     this.pedestrians.update(dt, this.elapsed, this.carPhysics.position);
     this.skyLife.update(dt, this.elapsed, this.sky.nightFactor);
-    const totalWallImpact = Math.max(events.wallImpact, trafficImpact);
 
-    if (totalWallImpact > 0.1) {
-      const dmgMult = trafficImpact > events.wallImpact ? 1.15 : 1.0;
-      this.handleDamageImpact(totalWallImpact, dmgMult);
+    // Pick strongest collision source (building wall, ambient traffic, or solid rural/park prop)
+    let bestImpact = events.wallImpact;
+    let bestMult = 1.0;
+    if (trafficImpact > bestImpact) {
+      bestImpact = trafficImpact;
+      bestMult = 1.15;
+    }
+    if (events.propImpact > bestImpact) {
+      bestImpact = events.propImpact;
+      bestMult = events.propDamageMultiplier;
+    }
+
+    if (events.propImpact > 0.1 && events.propKind) {
+      this.particles.spawnPropDebris(
+        this.carPhysics.position.x,
+        this.carPhysics.position.y + 0.1,
+        this.carPhysics.position.z,
+        events.propKind,
+        events.propImpact
+      );
+    }
+
+    if (bestImpact > 0.1) {
+      this.handleDamageImpact(bestImpact, bestMult);
     }
 
     if (events.airTimeScored > 0) {
@@ -255,7 +392,8 @@ export class DrivingGame {
       this.carPhysics.isBoosting,
       this.carPhysics.surface === 'road' ||
         this.carPhysics.surface === 'bridge' ||
-        this.carPhysics.surface === 'ramp'
+        this.carPhysics.surface === 'ramp',
+      this.carPhysics.isSubmerged
     );
     this.chaseCam.update(this.camera, this.carPhysics, dt);
 
@@ -264,8 +402,9 @@ export class DrivingGame {
 
   render(fps: number): void {
     this.renderer.render(this.scene, this.camera);
+    this.settingsMenu.updateFps(fps);
     this.hud.update(
-      1 / Math.max(20, fps),
+      this.isPaused ? 0 : 1 / Math.max(20, fps),
       this.carPhysics,
       fps,
       this.sky.getTimeLabel(),
@@ -295,8 +434,10 @@ export class DrivingGame {
 
     this.hud.flashDamage(impact);
 
+    const densityScale = DENSITY_MULTIPLIERS[this.settingsStore.get().weatherDensity];
+
     // Metallic crash sparks burst
-    const sparkCount = Math.min(14, 5 + Math.round(impact * 10));
+    const sparkCount = Math.max(2, Math.round(Math.min(14, 5 + Math.round(impact * 10)) * densityScale));
     for (let i = 0; i < sparkCount; i++) {
       this.particles.spawnPuff(
         this.carPhysics.position.x,
@@ -345,6 +486,7 @@ export class DrivingGame {
 
   private teleportAndLoad(x: number, z: number, yaw: number, label: string): void {
     this.wreckResetTimer = 0;
+    this.submergedResetTimer = 0;
     this.carPhysics.teleportTo(x, z, yaw);
     this.chunks.initAround(x, z);
     this.chaseCam.snap(this.camera, this.carPhysics);
@@ -413,9 +555,26 @@ export class DrivingGame {
     this.particleTimer += dt;
     this.skidTimer += dt;
     this.smokeTimer += dt;
+    this.bubbleTimer += dt;
+
+    const vfxScale = DENSITY_MULTIPLIERS[this.settingsStore.get().weatherDensity];
+
+    // Rising foam & bubbles while sinking underwater
+    if (this.carPhysics.isSubmerged) {
+      if (this.bubbleTimer >= 0.085 / vfxScale) {
+        this.bubbleTimer = 0;
+        this.particles.spawnWaterBubble(
+          this.carPhysics.position.x,
+          this.carPhysics.submergedWaterY,
+          this.carPhysics.position.z
+        );
+      }
+      return;
+    }
 
     // Progressive engine hood smoke & fire sparks based on damage %
-    if (this.carPhysics.damage >= 35 && this.smokeTimer >= (this.carPhysics.isWrecked ? 0.04 : 0.075)) {
+    const smokeInterval = (this.carPhysics.isWrecked ? 0.04 : 0.075) / vfxScale;
+    if (this.carPhysics.damage >= 35 && this.smokeTimer >= smokeInterval) {
       this.smokeTimer = 0;
       const fwd = this.carPhysics.getForward();
       const hoodX = this.carPhysics.position.x + fwd.x * 1.15;
@@ -459,7 +618,7 @@ export class DrivingGame {
       this.carPhysics.surface === 'sand' ||
       this.carPhysics.surface === 'shoulder';
 
-    if (this.particleTimer >= 0.032) {
+    if (this.particleTimer >= 0.032 / vfxScale) {
       this.particleTimer = 0;
 
       if (this.carPhysics.surface === 'water' && this.carPhysics.speedKmh > 12) {
