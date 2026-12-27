@@ -1,0 +1,537 @@
+import * as THREE from 'three';
+import {
+  SurfaceType,
+  getRoadCenterX,
+  getRoadYaw,
+  sampleSurface,
+} from '../world/worldData';
+import {
+  CITY_CONFIG,
+  getNearbyBuildingColliders,
+  isInCityBounds,
+} from '../world/cityData';
+
+export interface CarControls {
+  throttle: number; // -1..1
+  steer: number; // -1 (right) .. +1 (left)
+  handbrake: boolean;
+  boost: boolean;
+}
+
+export interface WheelState {
+  localOffset: THREE.Vector3;
+  worldPos: THREE.Vector3;
+  compression: number; // 0..1
+  grounded: boolean;
+  surface: SurfaceType;
+  isFront: boolean;
+}
+
+export interface CarEvents {
+  landedImpact: number;
+  wallImpact: number;
+  airTimeScored: number;
+  driftScoreBanked: number;
+}
+
+export class CarPhysics {
+  readonly position = new THREE.Vector3();
+  readonly velocity = new THREE.Vector3();
+  readonly quaternion = new THREE.Quaternion();
+
+  yaw = 0;
+  pitch = 0;
+  roll = 0;
+  private yawRate = 0;
+
+  steerAngle = 0;
+  wheelSpin = 0;
+  speedKmh = 0;
+  forwardSpeed = 0;
+  lateralSpeed = 0;
+  rpm = 0.18;
+  gear = '1';
+
+  boost = 100;
+  damage = 0; // 0..100 percentage
+  isWrecked = false;
+  private damageCooldown = 0;
+  isBoosting = false;
+  isBraking = false;
+  isDrifting = false;
+  driftIntensity = 0;
+  currentDriftScore = 0;
+  totalScore = 0;
+
+  groundedCount = 4;
+  airTime = 0;
+  surface: SurfaceType = 'road';
+
+  readonly wheels: WheelState[] = [
+    { localOffset: new THREE.Vector3(-0.92, 0, -1.35), worldPos: new THREE.Vector3(), compression: 0.4, grounded: true, surface: 'road', isFront: true },
+    { localOffset: new THREE.Vector3(0.92, 0, -1.35), worldPos: new THREE.Vector3(), compression: 0.4, grounded: true, surface: 'road', isFront: true },
+    { localOffset: new THREE.Vector3(-0.92, 0, 1.35), worldPos: new THREE.Vector3(), compression: 0.4, grounded: true, surface: 'road', isFront: false },
+    { localOffset: new THREE.Vector3(0.92, 0, 1.35), worldPos: new THREE.Vector3(), compression: 0.4, grounded: true, surface: 'road', isFront: false },
+  ];
+
+  private readonly rideHeight = 0.72;
+  private readonly suspensionTravel = 0.42;
+  private readonly tmpForward = new THREE.Vector3();
+  private readonly tmpRight = new THREE.Vector3();
+  private readonly tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+  private visualPitch = 0;
+  private visualRoll = 0;
+
+  constructor() {
+    // Spawn on Downtown City Circuit Start/Finish straight facing the skyscrapers & Apex Spire
+    this.teleportTo(0, 18, 0);
+  }
+
+  teleportTo(x: number, z: number, yaw = 0): void {
+    const sy = sampleSurface(x, z).height;
+    this.position.set(x, sy + this.rideHeight + 0.15, z);
+    this.velocity.set(0, 0, 0);
+    this.yaw = yaw;
+    this.pitch = 0;
+    this.roll = 0;
+    this.visualPitch = 0;
+    this.visualRoll = 0;
+    this.yawRate = 0;
+    this.steerAngle = 0;
+    this.airTime = 0;
+    this.currentDriftScore = 0;
+    this.damage = 0;
+    this.isWrecked = false;
+    this.damageCooldown = 0.5;
+    this.boost = 100;
+    this.updateQuaternion();
+    this.updateWheelWorldPositions();
+  }
+
+  applyImpactDamage(intensity: number, multiplier = 1): number {
+    if (this.isWrecked || this.damageCooldown > 0 || intensity < 0.08) return 0;
+    const raw = Math.round((5 + intensity * 38) * multiplier);
+    const added = Math.max(4, Math.min(55, raw));
+    this.damage = Math.min(100, this.damage + added);
+    this.damageCooldown = 0.34;
+    if (this.damage >= 100) {
+      this.isWrecked = true;
+      this.velocity.multiplyScalar(0.25);
+    }
+    return added;
+  }
+
+  resetToRoad(): void {
+    const x = this.position.x;
+    const z = this.position.z;
+
+    if (isInCityBounds(x, z)) {
+      // Snap cleanly to the nearest city avenue
+      const pitch = CITY_CONFIG.BLOCK_PITCH;
+      const nearX = Math.round(x / pitch) * pitch;
+      const nearZ = Math.round(z / pitch) * pitch;
+      if (Math.abs(x - nearX) <= Math.abs(z - nearZ)) {
+        this.teleportTo(nearX, z, 0);
+      } else {
+        this.teleportTo(x, nearZ, -Math.PI / 2);
+      }
+      return;
+    }
+
+    if (z <= CITY_CONFIG.BRIDGE_START_Z && z >= CITY_CONFIG.BRIDGE_END_Z) {
+      this.teleportTo(CITY_CONFIG.BRIDGE_X, z, 0);
+      return;
+    }
+
+    const rx = getRoadCenterX(z);
+    this.teleportTo(rx, z, getRoadYaw(z));
+  }
+
+  getForward(out = new THREE.Vector3()): THREE.Vector3 {
+    return out.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+  }
+
+  getRight(out = new THREE.Vector3()): THREE.Vector3 {
+    return out.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+  }
+
+  update(dt: number, controls: CarControls): CarEvents {
+    const events: CarEvents = {
+      landedImpact: 0,
+      wallImpact: 0,
+      airTimeScored: 0,
+      driftScoreBanked: 0,
+    };
+
+    if (this.damageCooldown > 0) {
+      this.damageCooldown = Math.max(0, this.damageCooldown - dt);
+    }
+
+    // If totaled (100% damage), cut controls while the car coasts to a smoking halt before reset
+    const activeControls: CarControls = this.isWrecked
+      ? { throttle: 0, steer: 0, handbrake: true, boost: false }
+      : controls;
+
+    const forward = this.getForward(this.tmpForward);
+    const right = this.getRight(this.tmpRight);
+
+    // 1. Sample ground height under all 4 wheels
+    let groundedCount = 0;
+    const wheelGroundY = [0, 0, 0, 0];
+    let avgGroundY = 0;
+
+    const sinY = Math.sin(this.yaw);
+    const cosY = Math.cos(this.yaw);
+
+    for (let i = 0; i < 4; i++) {
+      const w = this.wheels[i];
+      const wx = this.position.x + w.localOffset.x * cosY + w.localOffset.z * sinY;
+      const wz = this.position.z - w.localOffset.x * sinY + w.localOffset.z * cosY;
+      const sample = sampleSurface(wx, wz);
+      wheelGroundY[i] = sample.height;
+      avgGroundY += sample.height;
+      w.surface = sample.surface;
+
+      const wheelMountY = this.position.y - 0.15;
+      const distToGround = wheelMountY - sample.height;
+      const maxReach = this.rideHeight + this.suspensionTravel * 0.6;
+
+      if (distToGround <= maxReach) {
+        w.grounded = true;
+        groundedCount++;
+        const target = this.rideHeight;
+        w.compression = Math.max(0, Math.min(1, (target - distToGround + 0.15) / this.suspensionTravel));
+      } else {
+        w.grounded = false;
+        w.compression = 0;
+      }
+
+      w.worldPos.set(wx, w.grounded ? sample.height + 0.34 : this.position.y - this.rideHeight + 0.34, wz);
+    }
+
+    avgGroundY *= 0.25;
+    const wasAirborne = this.groundedCount === 0;
+    this.groundedCount = groundedCount;
+    this.surface = this.wheels[2].surface;
+
+    // 2. Vertical suspension spring-damper or gravity
+    const targetY = avgGroundY + this.rideHeight;
+    const heightError = targetY - this.position.y;
+
+    if (groundedCount > 0 && this.position.y <= targetY + 0.48) {
+      if (wasAirborne && this.airTime > 0.35) {
+        events.landedImpact = Math.min(1, Math.abs(this.velocity.y) / 14);
+        if (this.airTime > 0.55) {
+          events.airTimeScored = this.airTime;
+          this.totalScore += Math.round(this.airTime * 150);
+          this.boost = Math.min(100, this.boost + Math.min(30, this.airTime * 18));
+        }
+      }
+      this.airTime = 0;
+
+      const springK = 52;
+      const damperC = 11.5;
+      const ay = heightError * springK - this.velocity.y * damperC;
+      this.velocity.y += ay * dt;
+      this.position.y += this.velocity.y * dt;
+
+      const minY = avgGroundY + this.rideHeight - 0.26;
+      if (this.position.y < minY) {
+        this.position.y = minY;
+        if (this.velocity.y < 0) this.velocity.y = 0;
+      }
+    } else {
+      this.airTime += dt;
+      this.velocity.y -= 26 * dt;
+      this.position.y += this.velocity.y * dt;
+
+      if (this.position.y < targetY - 0.15) {
+        this.position.y = targetY - 0.15;
+        if (this.velocity.y < 0) {
+          events.landedImpact = Math.min(1, Math.abs(this.velocity.y) / 14);
+          this.velocity.y = 0;
+        }
+      }
+    }
+
+    // 3. Decompose horizontal velocity
+    let vForward = this.velocity.x * forward.x + this.velocity.z * forward.z;
+    let vLateral = this.velocity.x * right.x + this.velocity.z * right.z;
+
+    // 4. Boost management
+    this.isBoosting = activeControls.boost && this.boost > 2 && activeControls.throttle >= 0;
+    if (this.isBoosting) {
+      this.boost = Math.max(0, this.boost - 26 * dt);
+    } else {
+      const regen = this.isDrifting ? 15 : 5.0;
+      this.boost = Math.min(100, this.boost + regen * dt);
+    }
+
+    // 5. Speed-sensitive steering
+    const speedAbs = Math.abs(vForward);
+    const speedFactor = 1 / (1 + speedAbs * 0.02);
+    const targetSteer = activeControls.steer * (0.5 * speedFactor + 0.17);
+    this.steerAngle += (targetSteer - this.steerAngle) * Math.min(1, dt * 11.5);
+
+    // 6. Traction, acceleration, braking, and drift
+    const onOffroad = this.surface === 'grass' || this.surface === 'sand' || this.surface === 'rock';
+    const inWater = this.surface === 'water';
+    const gripScale = inWater ? 0.45 : onOffroad ? 0.74 : 1.0;
+
+    this.isBraking =
+      (activeControls.throttle < -0.1 && vForward > 2) ||
+      (activeControls.throttle > 0.1 && vForward < -2) ||
+      activeControls.handbrake;
+
+    if (groundedCount > 0) {
+      const frontAvgY = (wheelGroundY[0] + wheelGroundY[1]) * 0.5;
+      const rearAvgY = (wheelGroundY[2] + wheelGroundY[3]) * 0.5;
+      const slopeSin = Math.max(-0.55, Math.min(0.55, (frontAvgY - rearAvgY) / 2.7));
+      vForward -= slopeSin * 18 * dt;
+
+      // Subtle engine performance loss above 75% damage
+      const healthFactor = this.damage > 75 ? 0.88 : 1.0;
+      const maxSpeed = (this.isBoosting ? 68 : inWater ? 14 : onOffroad ? 38 : 50) * healthFactor;
+      const accel = (this.isBoosting ? 48 : 29) * healthFactor;
+
+      if (activeControls.throttle > 0.05) {
+        if (vForward < -1) {
+          vForward += 46 * dt;
+        } else {
+          const powerCurve = Math.max(0.2, 1 - Math.max(0, vForward) / (maxSpeed * 1.15));
+          vForward += activeControls.throttle * accel * powerCurve * dt;
+        }
+      } else if (activeControls.throttle < -0.05) {
+        if (vForward > 1) {
+          vForward -= 44 * dt;
+        } else {
+          vForward += activeControls.throttle * 17 * dt;
+          if (vForward < -17) vForward = -17;
+        }
+      } else {
+        vForward *= Math.exp(-0.85 * dt);
+      }
+
+      if (activeControls.handbrake) {
+        vForward *= Math.exp(-1.55 * dt);
+      }
+
+      const drag = inWater ? 0.08 : onOffroad ? 0.01 : 0.005;
+      vForward -= vForward * Math.abs(vForward) * drag * dt;
+
+      const dirSign = vForward >= -0.2 ? 1 : -1;
+      const steerEffectiveness = Math.min(1, speedAbs / 5.2);
+      const driftYawBoost = activeControls.handbrake ? 1.55 : 1.0;
+      const targetYawRate = this.steerAngle * 4.35 * steerEffectiveness * dirSign * driftYawBoost;
+      this.yawRate += (targetYawRate - this.yawRate) * Math.min(1, dt * 10);
+      this.yaw += this.yawRate * dt;
+
+      const lateralGrip = (activeControls.handbrake ? 1.65 : 8.5) * gripScale;
+      if (activeControls.handbrake && Math.abs(activeControls.steer) > 0.1 && speedAbs > 10) {
+        vLateral += -activeControls.steer * 9.5 * dt;
+      }
+      vLateral *= Math.exp(-lateralGrip * dt);
+
+      const newFwd = this.getForward(this.tmpForward);
+      const newRight = this.getRight(this.tmpRight);
+      this.velocity.x = newFwd.x * vForward + newRight.x * vLateral;
+      this.velocity.z = newFwd.z * vForward + newRight.z * vLateral;
+
+      const rampSlope = (frontAvgY - rearAvgY) / 2.7;
+      if (rampSlope > 0.14 && vForward > 12) {
+        const launchVy = rampSlope * vForward * 0.92;
+        if (launchVy > this.velocity.y) {
+          this.velocity.y = launchVy;
+        }
+      }
+    } else {
+      this.yaw += activeControls.steer * 0.65 * dt;
+      this.yawRate *= Math.exp(-2 * dt);
+    }
+
+    // 7. Integrate horizontal position & resolve solid building / bridge guardrail collisions
+    this.position.x += this.velocity.x * dt;
+    this.position.z += this.velocity.z * dt;
+
+    events.wallImpact = this.resolveCollisions();
+
+    // 8. Chassis pitch & roll from terrain + dynamic weight transfer
+    const frontY = (wheelGroundY[0] + wheelGroundY[1]) * 0.5;
+    const rearY = (wheelGroundY[2] + wheelGroundY[3]) * 0.5;
+    const leftY = (wheelGroundY[0] + wheelGroundY[2]) * 0.5;
+    const rightY = (wheelGroundY[1] + wheelGroundY[3]) * 0.5;
+
+    const targetTerrainPitch =
+      groundedCount > 0 ? Math.atan2(frontY - rearY, 2.7) : Math.max(-0.45, Math.min(0.45, this.velocity.y * 0.028));
+    const targetTerrainRoll = groundedCount > 0 ? Math.atan2(leftY - rightY, 1.84) : 0;
+
+    const accelPitch = (this.isBoosting ? 0.065 : activeControls.throttle * 0.032) - (this.isBraking ? 0.045 : 0);
+    const turnRoll = -this.steerAngle * Math.min(1, speedAbs / 24) * 0.14;
+
+    this.pitch += (targetTerrainPitch - this.pitch) * Math.min(1, dt * 10);
+    this.roll += (targetTerrainRoll - this.roll) * Math.min(1, dt * 10);
+    this.visualPitch += (accelPitch - this.visualPitch) * Math.min(1, dt * 8);
+    this.visualRoll += (turnRoll - this.visualRoll) * Math.min(1, dt * 8);
+
+    this.updateQuaternion();
+    this.updateWheelWorldPositions();
+
+    // 9. Telemetry, gears, RPM, and drift scoring
+    const finalFwd = this.getForward(this.tmpForward);
+    const finalRight = this.getRight(this.tmpRight);
+    this.forwardSpeed = this.velocity.x * finalFwd.x + this.velocity.z * finalFwd.z;
+    this.lateralSpeed = this.velocity.x * finalRight.x + this.velocity.z * finalRight.z;
+    this.speedKmh = Math.hypot(this.velocity.x, this.velocity.z) * 3.6;
+    this.wheelSpin += (this.forwardSpeed / 0.36) * dt;
+
+    const slip = Math.abs(this.lateralSpeed);
+    this.isDrifting = groundedCount >= 2 && slip > 4.2 && this.speedKmh > 32 && !inWater;
+    this.driftIntensity = this.isDrifting ? Math.min(1, (slip - 3.5) / 11) : 0;
+
+    if (this.isDrifting) {
+      this.currentDriftScore += slip * dt * 18;
+    } else if (this.currentDriftScore > 0) {
+      if (this.currentDriftScore >= 25) {
+        const banked = Math.round(this.currentDriftScore);
+        this.totalScore += banked;
+        events.driftScoreBanked = banked;
+      }
+      this.currentDriftScore = 0;
+    }
+
+    this.updateGearAndRpm();
+
+    return events;
+  }
+
+  private resolveCollisions(): number {
+    const carRadius = 1.65;
+    let maxImpact = 0;
+
+    // 1. Skyscraper & Landmark AABB collisions
+    const colliders = getNearbyBuildingColliders(this.position.x, this.position.z);
+    for (const box of colliders) {
+      if (this.position.y > box.maxY) continue;
+
+      const closestX = Math.max(box.minX, Math.min(this.position.x, box.maxX));
+      const closestZ = Math.max(box.minZ, Math.min(this.position.z, box.maxZ));
+      const dx = this.position.x - closestX;
+      const dz = this.position.z - closestZ;
+      const dist2 = dx * dx + dz * dz;
+
+      if (dist2 < carRadius * carRadius) {
+        let nx = 0;
+        let nz = 0;
+        let overlap = 0;
+
+        if (dist2 > 0.0001) {
+          const dist = Math.sqrt(dist2);
+          nx = dx / dist;
+          nz = dz / dist;
+          overlap = carRadius - dist;
+        } else {
+          // Fallback if car center penetrated inside box: push out nearest edge
+          const penLeft = Math.abs(this.position.x - box.minX);
+          const penRight = Math.abs(box.maxX - this.position.x);
+          const penTop = Math.abs(this.position.z - box.minZ);
+          const penBot = Math.abs(box.maxZ - this.position.z);
+          const minPen = Math.min(penLeft, penRight, penTop, penBot);
+          if (minPen === penLeft) {
+            nx = -1;
+            overlap = penLeft + carRadius;
+          } else if (minPen === penRight) {
+            nx = 1;
+            overlap = penRight + carRadius;
+          } else if (minPen === penTop) {
+            nz = -1;
+            overlap = penTop + carRadius;
+          } else {
+            nz = 1;
+            overlap = penBot + carRadius;
+          }
+        }
+
+        this.position.x += nx * overlap;
+        this.position.z += nz * overlap;
+
+        // Bounce / slide velocity along wall
+        const vn = this.velocity.x * nx + this.velocity.z * nz;
+        if (vn < 0) {
+          const impact = Math.min(1, Math.abs(vn) / 24);
+          if (impact > maxImpact) maxImpact = impact;
+
+          const restitution = 0.25;
+          this.velocity.x -= (1 + restitution) * vn * nx;
+          this.velocity.z -= (1 + restitution) * vn * nz;
+          // Tangential wall scrape friction
+          this.velocity.x *= 0.86;
+          this.velocity.z *= 0.86;
+        }
+      }
+    }
+
+    // 2. Golden Bay Suspension Bridge safety guardrails
+    if (
+      this.position.z < CITY_CONFIG.BRIDGE_START_Z - 2 &&
+      this.position.z > CITY_CONFIG.BRIDGE_END_Z + 2 &&
+      Math.abs(this.position.x - CITY_CONFIG.BRIDGE_X) < CITY_CONFIG.BRIDGE_HALF_WIDTH + 4 &&
+      this.position.y > CITY_CONFIG.WATER_Y + 3
+    ) {
+      const limit = CITY_CONFIG.BRIDGE_HALF_WIDTH - 1.5;
+      if (this.position.x > limit) {
+        this.position.x = limit;
+        if (this.velocity.x > 0) {
+          maxImpact = Math.max(maxImpact, Math.min(1, this.velocity.x / 20));
+          this.velocity.x = -this.velocity.x * 0.3;
+        }
+      } else if (this.position.x < -limit) {
+        this.position.x = -limit;
+        if (this.velocity.x < 0) {
+          maxImpact = Math.max(maxImpact, Math.min(1, -this.velocity.x / 20));
+          this.velocity.x = -this.velocity.x * 0.3;
+        }
+      }
+    }
+
+    return maxImpact;
+  }
+
+  private updateGearAndRpm(): void {
+    if (this.forwardSpeed < -0.6) {
+      this.gear = 'R';
+      this.rpm = Math.min(1, 0.25 + (Math.abs(this.forwardSpeed) / 16) * 0.7);
+      return;
+    }
+
+    const kmh = this.speedKmh;
+    const gearThresholds = [0, 40, 82, 126, 174, 255];
+    let g = 1;
+    for (let i = 1; i < gearThresholds.length; i++) {
+      if (kmh >= gearThresholds[i]) {
+        g = Math.min(5, i + 1);
+      }
+    }
+    this.gear = String(g);
+    const low = gearThresholds[g - 1];
+    const high = gearThresholds[g];
+    const ratio = Math.max(0, Math.min(1, (kmh - low) / (high - low)));
+    this.rpm = Math.min(1, 0.2 + ratio * 0.78 + (this.isBoosting ? 0.12 : 0));
+  }
+
+  private updateQuaternion(): void {
+    this.tmpEuler.set(this.pitch + this.visualPitch, this.yaw, this.roll + this.visualRoll, 'YXZ');
+    this.quaternion.setFromEuler(this.tmpEuler);
+  }
+
+  private updateWheelWorldPositions(): void {
+    const sinY = Math.sin(this.yaw);
+    const cosY = Math.cos(this.yaw);
+    for (const w of this.wheels) {
+      const wx = this.position.x + w.localOffset.x * cosY + w.localOffset.z * sinY;
+      const wz = this.position.z - w.localOffset.x * sinY + w.localOffset.z * cosY;
+      w.worldPos.x = wx;
+      w.worldPos.z = wz;
+    }
+  }
+}

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Horizon Drift — Neo Metro City &amp; Open World</title>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+
+    <div id="hud">
+      <div id="hud-damage-flash" class="damage-flash"></div>
+      <div class="hud-top-left">
+        <div class="top-bar-row">
+          <div class="pill score-pill">
+            <span class="label">SCORE</span>
+            <span id="hud-score" class="value">0</span>
+          </div>
+          <div class="pill zone-pill">
+            <span id="hud-zone" class="zone-name">NEO METRO DOWNTOWN</span>
+            <span id="hud-race" class="race-meta">LAP 1 • CP 0/17 • 00:00.0</span>
+          </div>
+        </div>
+        <div class="meta-row">
+          <span id="hud-surface" class="badge">ASPHALT</span>
+          <span id="hud-time" class="badge">08:24</span>
+          <span id="hud-cam" class="badge">CAM: CHASE</span>
+          <span id="hud-audio" class="badge">AUDIO: ON</span>
+          <span id="hud-fps" class="badge muted">60 FPS</span>
+        </div>
+      </div>
+
+      <div id="hud-controls" class="hud-top-right">
+        <div class="controls-title">CONTROLS <span>[H]</span></div>
+        <div class="controls-grid">
+          <kbd>WASD / ↑↓←→</kbd><span>Drive &amp; Steer</span>
+          <kbd>SPACE</kbd><span>Handbrake Drift</span>
+          <kbd>SHIFT</kbd><span>Turbo Boost</span>
+          <kbd>1 / 2 / 3 / 4</kbd><span>City / Bridge / Alps / Canyon</span>
+          <kbd>C</kbd><span>Camera Mode</span>
+          <kbd>V</kbd><span>Change Car Paint</span>
+          <kbd>T</kbd><span>Time of Day</span>
+          <kbd>R</kbd><span>Reset to Road</span>
+          <kbd>M</kbd><span>Mute Audio</span>
+        </div>
+      </div>
+
+      <div class="hud-center">
+        <div id="hud-drift" class="drift-banner">DRIFT +0</div>
+        <div id="hud-toast" class="toast">CITY CIRCUIT STARTED!</div>
+      </div>
+
+      <div class="hud-bottom-left">
+        <canvas id="hud-minimap" class="minimap-canvas"></canvas>
+        <div class="minimap-caption">GPS RADAR</div>
+      </div>
+
+      <div class="hud-bottom-right">
+        <div class="speed-cluster">
+          <div class="speed-main">
+            <span id="hud-speed">0</span>
+            <span class="unit">KM/H</span>
+          </div>
+          <div id="hud-gear" class="gear-box">1</div>
+        </div>
+
+        <div class="bar-group">
+          <div class="bar-label">RPM</div>
+          <div class="bar-track">
+            <div id="hud-rpm-fill" class="bar-fill rpm-fill"></div>
+          </div>
+        </div>
+
+        <div class="bar-group">
+          <div class="bar-label">BOOST</div>
+          <div class="bar-track">
+            <div id="hud-boost-fill" class="bar-fill boost-fill"></div>
+          </div>
+        </div>
+
+        <div class="bar-group">
+          <div class="bar-header">
+            <span class="bar-label">DAMAGE</span>
+            <span id="hud-damage-pct" class="damage-pct">0%</span>
+          </div>
+          <div class="bar-track">
+            <div id="hud-damage-fill" class="bar-fill damage-fill"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

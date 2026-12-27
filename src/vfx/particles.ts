@@ -1,0 +1,165 @@
+import * as THREE from 'three';
+
+interface Particle {
+  active: boolean;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  age: number;
+  maxAge: number;
+  startScale: number;
+  endScale: number;
+  color: THREE.Color;
+}
+
+export class ParticleSystem {
+  readonly group = new THREE.Group();
+
+  private readonly maxParticles = 240;
+  private readonly particles: Particle[] = [];
+  private readonly mesh: THREE.InstancedMesh;
+  private readonly dummy = new THREE.Object3D();
+  private cursor = 0;
+
+  // Pooled skid marks
+  private readonly maxSkids = 260;
+  private readonly skidMesh: THREE.InstancedMesh;
+  private skidCursor = 0;
+
+  constructor() {
+    const geo = new THREE.IcosahedronGeometry(0.45, 0);
+    const mat = new THREE.MeshStandardMaterial({
+      roughness: 0.95,
+      metalness: 0.0,
+      flatShading: true,
+    });
+    this.mesh = new THREE.InstancedMesh(geo, mat, this.maxParticles);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+    const zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
+    const white = new THREE.Color(0xffffff);
+    for (let i = 0; i < this.maxParticles; i++) {
+      this.particles.push({
+        active: false,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        age: 0,
+        maxAge: 1,
+        startScale: 0.3,
+        endScale: 1,
+        color: new THREE.Color(0xffffff),
+      });
+      this.mesh.setMatrixAt(i, zeroMatrix);
+      this.mesh.setColorAt(i, white);
+    }
+    this.group.add(this.mesh);
+
+    // Skid mark pool
+    const skidGeo = new THREE.PlaneGeometry(0.34, 0.95);
+    skidGeo.rotateX(-Math.PI / 2);
+    const skidMat = new THREE.MeshBasicMaterial({
+      color: 0x111418,
+      transparent: true,
+      opacity: 0.45,
+      depthWrite: false,
+    });
+    this.skidMesh = new THREE.InstancedMesh(skidGeo, skidMat, this.maxSkids);
+    this.skidMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < this.maxSkids; i++) {
+      this.skidMesh.setMatrixAt(i, zeroMatrix);
+    }
+    this.group.add(this.skidMesh);
+  }
+
+  spawnPuff(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    colorHex: number,
+    startScale = 0.35,
+    endScale = 1.4,
+    maxAge = 0.65
+  ): void {
+    const p = this.particles[this.cursor];
+    this.cursor = (this.cursor + 1) % this.maxParticles;
+
+    p.active = true;
+    p.pos.set(x, y, z);
+    p.vel.set(vx, vy, vz);
+    p.age = 0;
+    p.maxAge = maxAge;
+    p.startScale = startScale;
+    p.endScale = endScale;
+    p.color.setHex(colorHex);
+  }
+
+  spawnLandingBurst(x: number, y: number, z: number, intensity: number): void {
+    const count = Math.floor(8 + intensity * 10);
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + Math.random() * 0.3;
+      const spd = 2.5 + Math.random() * 4.5 * intensity;
+      this.spawnPuff(
+        x + Math.cos(a) * 0.8,
+        y + 0.15,
+        z + Math.sin(a) * 0.8,
+        Math.cos(a) * spd,
+        1.2 + Math.random() * 2.2,
+        Math.sin(a) * spd,
+        0xc2b280,
+        0.4,
+        1.6,
+        0.7
+      );
+    }
+  }
+
+  addSkidMark(x: number, y: number, z: number, yaw: number): void {
+    this.dummy.position.set(x, y + 0.04, z);
+    this.dummy.rotation.set(0, yaw, 0);
+    this.dummy.scale.set(1, 1, 1);
+    this.dummy.updateMatrix();
+    this.skidMesh.setMatrixAt(this.skidCursor, this.dummy.matrix);
+    this.skidCursor = (this.skidCursor + 1) % this.maxSkids;
+    this.skidMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  update(dt: number): void {
+    let anyChanged = false;
+    for (let i = 0; i < this.maxParticles; i++) {
+      const p = this.particles[i];
+      if (!p.active) continue;
+
+      anyChanged = true;
+      p.age += dt;
+      if (p.age >= p.maxAge) {
+        p.active = false;
+        this.dummy.scale.set(0, 0, 0);
+        this.dummy.updateMatrix();
+        this.mesh.setMatrixAt(i, this.dummy.matrix);
+        continue;
+      }
+
+      const t = p.age / p.maxAge;
+      p.pos.addScaledVector(p.vel, dt);
+      p.vel.multiplyScalar(Math.exp(-2.2 * dt));
+      p.vel.y += 0.9 * dt; // Gentle smoke rise
+
+      const scale = (p.startScale + (p.endScale - p.startScale) * t) * (1 - t * 0.55);
+      this.dummy.position.copy(p.pos);
+      this.dummy.rotation.set(t * 2, t * 1.5, 0);
+      this.dummy.scale.setScalar(Math.max(0.001, scale));
+      this.dummy.updateMatrix();
+      this.mesh.setMatrixAt(i, this.dummy.matrix);
+      this.mesh.setColorAt(i, p.color);
+    }
+
+    if (anyChanged) {
+      this.mesh.instanceMatrix.needsUpdate = true;
+      if (this.mesh.instanceColor) {
+        this.mesh.instanceColor.needsUpdate = true;
+      }
+    }
+  }
+}

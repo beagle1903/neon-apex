@@ -1,0 +1,541 @@
+import * as THREE from 'three';
+import { Input } from '../engine/input';
+import { ChunkManager } from '../world/chunkManager';
+import { SkySystem } from '../world/sky';
+import { LandmarksSystem } from '../world/landmarks';
+import { AmbientLifeSystem } from '../world/ambientLife';
+import { PedestrianSystem } from '../world/pedestrians';
+import { SkyLifeSystem } from '../world/skyDrones';
+import { CITY_CIRCUIT_CHECKPOINTS, CITY_CONFIG, isInCityBounds } from '../world/cityData';
+import { CarPhysics } from '../vehicle/carPhysics';
+import { CarMesh } from '../vehicle/carMesh';
+import { ParticleSystem } from '../vfx/particles';
+import { EngineAudio } from '../audio/engineAudio';
+import { ChaseCamera } from '../camera/chaseCamera';
+import { Hud } from '../ui/hud';
+import { Minimap } from '../ui/minimap';
+
+export class DrivingGame {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+
+  private readonly sky: SkySystem;
+  private readonly chunks: ChunkManager;
+  private readonly landmarks: LandmarksSystem;
+  private readonly ambientLife: AmbientLifeSystem;
+  private readonly pedestrians: PedestrianSystem;
+  private readonly skyLife: SkyLifeSystem;
+  private readonly carPhysics: CarPhysics;
+  private readonly carMesh: CarMesh;
+  private readonly particles: ParticleSystem;
+  private readonly audio: EngineAudio;
+  private readonly chaseCam: ChaseCamera;
+  private readonly hud: Hud;
+  private readonly minimap: Minimap;
+
+  private elapsed = 0;
+  private particleTimer = 0;
+  private skidTimer = 0;
+  private smokeTimer = 0;
+  private wreckResetTimer = 0;
+
+  // City Circuit racing state
+  private nextCheckpointIdx = 0;
+  private lapNumber = 1;
+  private lapRunning = false;
+  private lapTimeSec = 0;
+  private bestLapSec: number | null = null;
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    private readonly input: Input
+  ) {
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.25, 1900);
+
+    this.sky = new SkySystem(this.scene, this.renderer);
+    this.chunks = new ChunkManager();
+    this.scene.add(this.chunks.group);
+
+    this.landmarks = new LandmarksSystem();
+    this.scene.add(this.landmarks.group);
+
+    this.ambientLife = new AmbientLifeSystem();
+    this.scene.add(this.ambientLife.group);
+
+    this.pedestrians = new PedestrianSystem();
+    this.scene.add(this.pedestrians.group);
+
+    this.skyLife = new SkyLifeSystem();
+    this.scene.add(this.skyLife.group);
+
+    this.carPhysics = new CarPhysics();
+    this.carMesh = new CarMesh();
+    this.scene.add(this.carMesh.group);
+
+    this.particles = new ParticleSystem();
+    this.scene.add(this.particles.group);
+
+    this.audio = new EngineAudio();
+    this.chaseCam = new ChaseCamera();
+    this.hud = new Hud();
+    this.minimap = new Minimap();
+
+    this.chunks.initAround(this.carPhysics.position.x, this.carPhysics.position.z);
+    this.carMesh.sync(this.carPhysics, this.sky.nightFactor, 0);
+    this.chaseCam.snap(this.camera, this.carPhysics);
+
+    const unlock = () => this.audio.unlock();
+    window.addEventListener('keydown', unlock, { once: true });
+    window.addEventListener('pointerdown', unlock, { once: true });
+  }
+
+  resize(width: number, height: number): void {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(width, height, false);
+    this.camera.aspect = width / Math.max(1, height);
+    this.camera.updateProjectionMatrix();
+  }
+
+  update(dt: number): void {
+    this.elapsed += dt;
+    if (this.lapRunning) {
+      this.lapTimeSec += dt;
+    }
+
+    // Fast-travel to iconic locations (1-4)
+    if (this.input.wasPressed('Digit1')) {
+      this.teleportAndLoad(0, 18, 0, 'NEO METRO CITY CIRCUIT');
+      this.nextCheckpointIdx = 0;
+      this.lapRunning = false;
+      this.lapTimeSec = 0;
+    } else if (this.input.wasPressed('Digit2')) {
+      this.teleportAndLoad(0, -492, 0, 'GOLDEN BAY SUSPENSION BRIDGE');
+    } else if (this.input.wasPressed('Digit3')) {
+      this.teleportAndLoad(0, -965, 0, 'ALPINE MOUNTAIN HIGHWAY');
+    } else if (this.input.wasPressed('Digit4')) {
+      this.teleportAndLoad(-560, -160, Math.PI / 2, 'RED-ROCK CANYON');
+    }
+
+    // Handle automatic reset countdown after hitting 100% damage
+    if (this.wreckResetTimer > 0) {
+      this.wreckResetTimer -= dt;
+      if (this.wreckResetTimer <= 0) {
+        this.carPhysics.resetToRoad();
+        this.chaseCam.snap(this.camera, this.carPhysics);
+        this.hud.showToast('CAR REPAIRED — 0% DAMAGE');
+      }
+    }
+
+    // Action keys
+    if (this.input.wasPressed('KeyR')) {
+      this.wreckResetTimer = 0;
+      this.carPhysics.resetToRoad();
+      this.chaseCam.snap(this.camera, this.carPhysics);
+      this.hud.showToast('RESET & REPAIRED');
+    }
+    if (this.input.wasPressed('KeyC')) {
+      const mode = this.chaseCam.cycleMode();
+      this.hud.showToast(`CAMERA: ${mode.toUpperCase()}`);
+    }
+    if (this.input.wasPressed('KeyT')) {
+      this.sky.cyclePreset();
+      this.hud.showToast(`TIME: ${this.sky.getTimeLabel()}`);
+    }
+    if (this.input.wasPressed('KeyV')) {
+      const paintName = this.carMesh.cyclePaint();
+      this.hud.showToast(`PAINT: ${paintName}`);
+    }
+    if (this.input.wasPressed('KeyM')) {
+      const muted = this.audio.toggleMute();
+      this.hud.showToast(muted ? 'AUDIO MUTED' : 'AUDIO ON');
+    }
+    if (this.input.wasPressed('KeyH')) {
+      this.hud.toggleControls();
+    }
+
+    // Driving inputs
+    let throttle = 0;
+    if (this.input.isDown('KeyW') || this.input.isDown('ArrowUp')) throttle += 1;
+    if (this.input.isDown('KeyS') || this.input.isDown('ArrowDown')) throttle -= 1;
+
+    let steer = 0;
+    if (this.input.isDown('KeyA') || this.input.isDown('ArrowLeft')) steer += 1;
+    if (this.input.isDown('KeyD') || this.input.isDown('ArrowRight')) steer -= 1;
+
+    const handbrake = this.input.isDown('Space');
+    const boost = this.input.isDown('ShiftLeft') || this.input.isDown('ShiftRight');
+
+    const events = this.carPhysics.update(dt, { throttle, steer, handbrake, boost });
+
+    // Impact & stunt feedback
+    if (events.landedImpact > 0.12) {
+      this.particles.spawnLandingBurst(
+        this.carPhysics.position.x,
+        this.carPhysics.position.y - 0.55,
+        this.carPhysics.position.z,
+        events.landedImpact
+      );
+      this.audio.playLandingThud(events.landedImpact);
+
+      // Extreme hard jump landing causes light chassis damage
+      if (events.landedImpact > 0.72) {
+        this.handleDamageImpact(events.landedImpact * 0.55, 0.7);
+      }
+    }
+
+    // Update ambient traffic (with player bump collisions), pedestrians, drones/blimp/birds, sailboats & clouds
+    const trafficImpact = this.ambientLife.update(
+      dt,
+      this.elapsed,
+      this.carPhysics.position,
+      this.carPhysics.velocity
+    );
+    this.pedestrians.update(dt, this.elapsed, this.carPhysics.position);
+    this.skyLife.update(dt, this.elapsed, this.sky.nightFactor);
+    const totalWallImpact = Math.max(events.wallImpact, trafficImpact);
+
+    if (totalWallImpact > 0.1) {
+      const dmgMult = trafficImpact > events.wallImpact ? 1.15 : 1.0;
+      this.handleDamageImpact(totalWallImpact, dmgMult);
+    }
+
+    if (events.airTimeScored > 0) {
+      const pts = Math.round(events.airTimeScored * 150);
+      this.hud.showToast(`BIG AIR ${events.airTimeScored.toFixed(1)}s  +${pts}`);
+    } else if (events.driftScoreBanked > 0) {
+      this.hud.showToast(`DRIFT BANKED  +${events.driftScoreBanked}`);
+    }
+
+    // Check City Circuit Checkpoint progression
+    this.checkCircuitCheckpoint();
+
+    // Check wilderness highway boost gate
+    const gate = this.chunks.checkGatePickup(
+      this.carPhysics.position.x,
+      this.carPhysics.position.y,
+      this.carPhysics.position.z
+    );
+    if (gate) {
+      this.carPhysics.totalScore += 250;
+      this.carPhysics.boost = Math.min(100, this.carPhysics.boost + 45);
+      this.audio.playGateChime();
+      this.hud.showToast('BOOST GATE  +250');
+    }
+
+    this.emitVehicleVfx(dt);
+
+    // Update world, landmarks, sky, car mesh, particles, audio, and camera
+    this.chunks.update(
+      this.carPhysics.position.x,
+      this.carPhysics.position.z,
+      this.elapsed,
+      this.sky.nightFactor
+    );
+    this.landmarks.update(dt, this.elapsed, this.nextCheckpointIdx, this.sky.nightFactor);
+    this.sky.update(dt, this.carPhysics.position);
+    this.carMesh.sync(this.carPhysics, this.sky.nightFactor, this.elapsed);
+    this.particles.update(dt);
+    this.audio.update(
+      this.carPhysics.rpm,
+      this.carPhysics.speedKmh,
+      this.carPhysics.driftIntensity,
+      this.carPhysics.isBoosting,
+      this.carPhysics.surface === 'road' ||
+        this.carPhysics.surface === 'bridge' ||
+        this.carPhysics.surface === 'ramp'
+    );
+    this.chaseCam.update(this.camera, this.carPhysics, dt);
+
+    this.input.endFrame();
+  }
+
+  render(fps: number): void {
+    this.renderer.render(this.scene, this.camera);
+    this.hud.update(
+      1 / Math.max(20, fps),
+      this.carPhysics,
+      fps,
+      this.sky.getTimeLabel(),
+      this.chaseCam.mode,
+      this.audio.muted,
+      {
+        zoneName: this.getCurrentZoneName(),
+        checkpointIndex: this.nextCheckpointIdx,
+        totalCheckpoints: CITY_CIRCUIT_CHECKPOINTS.length,
+        lapNumber: this.lapNumber,
+        lapTimeSec: this.lapTimeSec,
+        bestLapSec: this.bestLapSec,
+      }
+    );
+    this.minimap.render(
+      this.carPhysics.position.x,
+      this.carPhysics.position.z,
+      this.carPhysics.yaw,
+      this.nextCheckpointIdx,
+      this.ambientLife.getTrafficPoints()
+    );
+  }
+
+  private handleDamageImpact(impact: number, multiplier: number): void {
+    const added = this.carPhysics.applyImpactDamage(impact, multiplier);
+    if (added <= 0) return;
+
+    this.hud.flashDamage(impact);
+
+    // Metallic crash sparks burst
+    const sparkCount = Math.min(14, 5 + Math.round(impact * 10));
+    for (let i = 0; i < sparkCount; i++) {
+      this.particles.spawnPuff(
+        this.carPhysics.position.x,
+        this.carPhysics.position.y + 0.15,
+        this.carPhysics.position.z,
+        (Math.random() - 0.5) * 11,
+        2.2 + Math.random() * 4.5,
+        (Math.random() - 0.5) * 11,
+        i % 2 === 0 ? 0xf59e0b : 0xfef08a,
+        0.18,
+        0.38,
+        0.34
+      );
+    }
+
+    if (this.carPhysics.isWrecked) {
+      this.wreckResetTimer = 1.65;
+      this.audio.playWreckBoom();
+      this.hud.flashDamage(1);
+      this.hud.showToast('CAR WRECKED (100%) — RESETTING...', true);
+
+      // Dramatic fireball & heavy dark smoke plume on 100% wreck
+      for (let i = 0; i < 18; i++) {
+        const isFire = i < 8;
+        this.particles.spawnPuff(
+          this.carPhysics.position.x + (Math.random() - 0.5) * 1.4,
+          this.carPhysics.position.y + 0.35,
+          this.carPhysics.position.z + (Math.random() - 0.5) * 1.4,
+          (Math.random() - 0.5) * 7,
+          2.5 + Math.random() * 5,
+          (Math.random() - 0.5) * 7,
+          isFire ? 0xf97316 : 0x1f2937,
+          isFire ? 0.55 : 0.7,
+          isFire ? 1.6 : 2.6,
+          isFire ? 0.55 : 1.15
+        );
+      }
+    } else {
+      this.audio.playCrashCrunch(impact);
+      this.hud.showToast(
+        `CRASH +${added}%  (${Math.round(this.carPhysics.damage)}% DMG)`,
+        this.carPhysics.damage >= 70
+      );
+    }
+  }
+
+  private teleportAndLoad(x: number, z: number, yaw: number, label: string): void {
+    this.wreckResetTimer = 0;
+    this.carPhysics.teleportTo(x, z, yaw);
+    this.chunks.initAround(x, z);
+    this.chaseCam.snap(this.camera, this.carPhysics);
+    this.hud.showToast(label);
+  }
+
+  private checkCircuitCheckpoint(): void {
+    const cp = CITY_CIRCUIT_CHECKPOINTS[this.nextCheckpointIdx];
+    if (!cp) return;
+    const dx = this.carPhysics.position.x - cp.x;
+    const dz = this.carPhysics.position.z - cp.z;
+    if (dx * dx + dz * dz < 16 * 16) {
+      this.audio.playGateChime();
+      this.carPhysics.boost = Math.min(100, this.carPhysics.boost + 35);
+
+      if (this.nextCheckpointIdx === 0) {
+        if (this.lapRunning && this.lapTimeSec > 8) {
+          // Completed a full lap!
+          if (this.bestLapSec === null || this.lapTimeSec < this.bestLapSec) {
+            this.bestLapSec = this.lapTimeSec;
+            this.hud.showToast(`NEW BEST LAP! +1500`);
+          } else {
+            this.hud.showToast(`LAP ${this.lapNumber} COMPLETE! +1500`);
+          }
+          this.carPhysics.totalScore += 1500;
+          this.lapNumber += 1;
+          this.lapTimeSec = 0;
+        } else {
+          this.lapRunning = true;
+          this.lapTimeSec = 0;
+          this.hud.showToast('CITY CIRCUIT STARTED!');
+        }
+      } else {
+        this.carPhysics.totalScore += 200;
+        const label = cp.label
+          ? `${cp.label} (${this.nextCheckpointIdx}/${CITY_CIRCUIT_CHECKPOINTS.length})`
+          : `CHECKPOINT ${this.nextCheckpointIdx}/${CITY_CIRCUIT_CHECKPOINTS.length}`;
+        this.hud.showToast(label);
+      }
+
+      this.nextCheckpointIdx = (this.nextCheckpointIdx + 1) % CITY_CIRCUIT_CHECKPOINTS.length;
+    }
+  }
+
+  private getCurrentZoneName(): string {
+    const x = this.carPhysics.position.x;
+    const z = this.carPhysics.position.z;
+
+    if (z <= CITY_CONFIG.BRIDGE_START_Z && z >= CITY_CONFIG.BRIDGE_END_Z && Math.abs(x) < 28) {
+      return 'GOLDEN BAY BRIDGE';
+    }
+    if (z < CITY_CONFIG.BRIDGE_END_Z) {
+      return 'ALPINE PEAKS';
+    }
+    if (isInCityBounds(x, z)) {
+      if (x > -72 && x < 72 && z > 88 && z < 232) return 'CENTRAL PARK';
+      if (z < -360) return 'HARBOR WATERFRONT';
+      if (Math.hypot(x - 40, z + 200) < 120) return 'APEX PLAZA';
+      return 'NEO METRO DOWNTOWN';
+    }
+    if (x < -480) return 'RED-ROCK CANYON';
+    return 'COASTAL HIGHLANDS';
+  }
+
+  private emitVehicleVfx(dt: number): void {
+    this.particleTimer += dt;
+    this.skidTimer += dt;
+    this.smokeTimer += dt;
+
+    // Progressive engine hood smoke & fire sparks based on damage %
+    if (this.carPhysics.damage >= 35 && this.smokeTimer >= (this.carPhysics.isWrecked ? 0.04 : 0.075)) {
+      this.smokeTimer = 0;
+      const fwd = this.carPhysics.getForward();
+      const hoodX = this.carPhysics.position.x + fwd.x * 1.15;
+      const hoodY = this.carPhysics.position.y + 0.72;
+      const hoodZ = this.carPhysics.position.z + fwd.z * 1.15;
+      const severe = this.carPhysics.damage >= 70;
+
+      this.particles.spawnPuff(
+        hoodX + (Math.random() - 0.5) * 0.55,
+        hoodY,
+        hoodZ + (Math.random() - 0.5) * 0.55,
+        (Math.random() - 0.5) * 1.3,
+        3.2 + Math.random() * 1.8,
+        (Math.random() - 0.5) * 1.3,
+        severe ? 0x1e242b : 0xdbe4ee,
+        0.45,
+        severe ? 2.25 : 1.55,
+        severe ? 1.2 : 0.95
+      );
+
+      if (severe && Math.random() < (this.carPhysics.isWrecked ? 0.85 : 0.45)) {
+        this.particles.spawnPuff(
+          hoodX + (Math.random() - 0.5) * 0.4,
+          hoodY + 0.1,
+          hoodZ + (Math.random() - 0.5) * 0.4,
+          (Math.random() - 0.5) * 1.5,
+          2.6 + Math.random() * 1.6,
+          (Math.random() - 0.5) * 1.5,
+          Math.random() < 0.5 ? 0xf97316 : 0xfacc15,
+          0.3,
+          0.9,
+          0.45
+        );
+      }
+    }
+
+    const rearL = this.carPhysics.wheels[2];
+    const rearR = this.carPhysics.wheels[3];
+    const onOffroad =
+      this.carPhysics.surface === 'grass' ||
+      this.carPhysics.surface === 'sand' ||
+      this.carPhysics.surface === 'shoulder';
+
+    if (this.particleTimer >= 0.032) {
+      this.particleTimer = 0;
+
+      if (this.carPhysics.surface === 'water' && this.carPhysics.speedKmh > 12) {
+        for (const w of [rearL, rearR]) {
+          this.particles.spawnPuff(
+            w.worldPos.x,
+            CITY_CONFIG.WATER_Y + 0.15,
+            w.worldPos.z,
+            (Math.random() - 0.5) * 3,
+            2.2 + Math.random() * 1.5,
+            (Math.random() - 0.5) * 3,
+            0xbae6fd,
+            0.35,
+            1.4,
+            0.55
+          );
+        }
+      } else if (this.carPhysics.isDrifting) {
+        const smokeColor = onOffroad ? 0xc2b280 : 0xe2e8f0;
+        for (const w of [rearL, rearR]) {
+          if (!w.grounded) continue;
+          this.particles.spawnPuff(
+            w.worldPos.x,
+            w.worldPos.y - 0.18,
+            w.worldPos.z,
+            (Math.random() - 0.5) * 1.5,
+            0.8 + Math.random() * 0.8,
+            (Math.random() - 0.5) * 1.5,
+            smokeColor,
+            0.35,
+            1.45,
+            0.65
+          );
+        }
+      } else if (onOffroad && this.carPhysics.speedKmh > 30) {
+        const w = Math.random() < 0.5 ? rearL : rearR;
+        if (w.grounded) {
+          this.particles.spawnPuff(
+            w.worldPos.x,
+            w.worldPos.y - 0.2,
+            w.worldPos.z,
+            (Math.random() - 0.5) * 1.2,
+            0.6 + Math.random() * 0.6,
+            (Math.random() - 0.5) * 1.2,
+            this.carPhysics.surface === 'sand' ? 0xd9a05b : 0xa39570,
+            0.25,
+            1.1,
+            0.5
+          );
+        }
+      }
+
+      if (this.carPhysics.isBoosting) {
+        const fwd = this.carPhysics.getForward();
+        this.particles.spawnPuff(
+          this.carPhysics.position.x - fwd.x * 2.2,
+          this.carPhysics.position.y - 0.05,
+          this.carPhysics.position.z - fwd.z * 2.2,
+          -fwd.x * 6 + (Math.random() - 0.5) * 2,
+          0.3,
+          -fwd.z * 6 + (Math.random() - 0.5) * 2,
+          0x38bdf8,
+          0.22,
+          0.55,
+          0.24
+        );
+      }
+    }
+
+    if (this.carPhysics.isDrifting && this.skidTimer >= 0.03) {
+      this.skidTimer = 0;
+      for (const w of [rearL, rearR]) {
+        if (w.grounded) {
+          this.particles.addSkidMark(w.worldPos.x, w.worldPos.y - 0.32, w.worldPos.z, this.carPhysics.yaw);
+        }
+      }
+    }
+  }
+}
