@@ -23,6 +23,8 @@ export class SettingsMenu {
   private readonly policeStatusEl: HTMLElement;
   private readonly billboardCountEl: HTMLElement;
   private readonly resetBillboardsBtn: HTMLButtonElement;
+  private readonly missionCountEl: HTMLElement;
+  private readonly resetMissionsBtn: HTMLButtonElement;
   private readonly resetBtn: HTMLButtonElement;
   private readonly resumeBtn: HTMLButtonElement;
   private readonly closeBtn: HTMLButtonElement;
@@ -32,7 +34,8 @@ export class SettingsMenu {
   constructor(
     private readonly store: SettingsStore,
     private readonly onOpenChange: (open: boolean) => void,
-    private readonly onResetBillboards?: () => void
+    private readonly onResetBillboards?: () => void,
+    private readonly onResetMissions?: () => void
   ) {
     this.dialog = document.getElementById('settings-dialog') as HTMLDialogElement;
     this.fpsEl = document.getElementById('settings-fps')!;
@@ -63,6 +66,10 @@ export class SettingsMenu {
     this.billboardCountEl = document.getElementById('settings-billboard-count')!;
     this.resetBillboardsBtn = document.getElementById(
       'settings-reset-billboards'
+    ) as HTMLButtonElement;
+    this.missionCountEl = document.getElementById('settings-mission-count')!;
+    this.resetMissionsBtn = document.getElementById(
+      'settings-reset-missions'
     ) as HTMLButtonElement;
     this.resetBtn = document.getElementById('settings-reset') as HTMLButtonElement;
     this.resumeBtn = document.getElementById('settings-resume') as HTMLButtonElement;
@@ -105,6 +112,10 @@ export class SettingsMenu {
 
   updateBillboardProgress(smashed: number, total: number): void {
     this.billboardCountEl.textContent = `${smashed}/${total}`;
+  }
+
+  updateMissionProgress(completed: number, total: number): void {
+    this.missionCountEl.textContent = `${completed}/${total}`;
   }
 
   private bindEvents(): void {
@@ -186,6 +197,10 @@ export class SettingsMenu {
 
     this.resetBillboardsBtn.addEventListener('click', () => {
       this.onResetBillboards?.();
+    });
+
+    this.resetMissionsBtn.addEventListener('click', () => {
+      this.onResetMissions?.();
     });
   }
 

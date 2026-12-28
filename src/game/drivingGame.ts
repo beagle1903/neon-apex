@@ -17,6 +17,13 @@ import { ChaseCamera } from '../camera/chaseCamera';
 import { Hud } from '../ui/hud';
 import { Minimap } from '../ui/minimap';
 import { SettingsMenu } from '../ui/settingsMenu';
+import { MissionMenu } from '../ui/missionMenu';
+import {
+  CargoImpactSource,
+  MissionDefinition,
+  MissionOutcome,
+  MissionSystem,
+} from './missions';
 import { DENSITY_MULTIPLIERS, GameSettings, SettingsStore } from './settings';
 
 export class DrivingGame {
@@ -30,6 +37,7 @@ export class DrivingGame {
   private readonly landmarks: LandmarksSystem;
   private readonly ambientLife: AmbientLifeSystem;
   private readonly destructibles: DestructibleSystem;
+  private readonly missions: MissionSystem;
   private readonly pedestrians: PedestrianSystem;
   private readonly skyLife: SkyLifeSystem;
   private readonly carPhysics: CarPhysics;
@@ -41,6 +49,7 @@ export class DrivingGame {
   private readonly minimap: Minimap;
   private readonly settingsStore: SettingsStore;
   private readonly settingsMenu: SettingsMenu;
+  private readonly missionMenu: MissionMenu;
 
   private viewportWidth = window.innerWidth;
   private viewportHeight = window.innerHeight;
@@ -95,6 +104,9 @@ export class DrivingGame {
     this.destructibles = new DestructibleSystem();
     this.scene.add(this.destructibles.group);
 
+    this.missions = new MissionSystem();
+    this.scene.add(this.missions.group);
+
     this.pedestrians = new PedestrianSystem();
     this.scene.add(this.pedestrians.group);
 
@@ -113,25 +125,44 @@ export class DrivingGame {
     this.hud = new Hud();
     this.minimap = new Minimap();
     this.settingsStore = new SettingsStore();
+    const handleDialogOpenChange = (open: boolean) => {
+      this.isPaused = this.settingsMenu.isOpen || this.missionMenu.isOpen || open;
+      this.audio.setPaused(this.isPaused);
+      this.input.clear();
+      if (!this.isPaused) {
+        // Prevent the Escape key that closed the dialog from re-opening it on the same tick
+        this.skipMenuOpenFrames = 2;
+      }
+    };
     this.settingsMenu = new SettingsMenu(
       this.settingsStore,
-      (open) => {
-        this.isPaused = open;
-        this.audio.setPaused(open);
-        this.input.clear();
-        if (!open) {
-          // Prevent the Escape key that closed the dialog from re-opening it on the same tick
-          this.skipMenuOpenFrames = 2;
-        }
-      },
+      handleDialogOpenChange,
       () => {
         const progress = this.destructibles.resetBillboards();
         this.settingsMenu.updateBillboardProgress(progress.smashed, progress.total);
         this.hud.showToast(`BILLBOARD PROGRESS RESET (0/${progress.total})`);
+      },
+      () => {
+        const progress = this.missions.resetRecords();
+        this.settingsMenu.updateMissionProgress(progress.completed, progress.total);
+        this.hud.showToast(`MISSION MEDALS RESET (0/${progress.total})`);
+      }
+    );
+    this.missionMenu = new MissionMenu(
+      this.missions,
+      handleDialogOpenChange,
+      (mission) => this.launchMissionFromMenu(mission),
+      () => {
+        const cancelled = this.missions.cancelMission();
+        if (cancelled) {
+          this.hud.showToast(`MISSION CANCELLED: ${cancelled.name.toUpperCase()}`);
+        }
       }
     );
     const initialBillboards = this.destructibles.getBillboardProgress();
     this.settingsMenu.updateBillboardProgress(initialBillboards.smashed, initialBillboards.total);
+    const initialMissions = this.missions.getProgressSummary();
+    this.settingsMenu.updateMissionProgress(initialMissions.completed, initialMissions.total);
 
     this.applySettings(this.settingsStore.get(), true);
     this.settingsStore.subscribe((next) => this.applySettings(next, false));
@@ -202,10 +233,12 @@ export class DrivingGame {
   }
 
   update(dt: number): void {
-    // Pause & Settings Menu toggle (Esc or O)
+    // Pause, Settings (Esc/O) & Mission Picker (J) dialog toggles
     if (this.isPaused) {
-      if (this.input.wasPressed('KeyO')) {
+      if (this.settingsMenu.isOpen && this.input.wasPressed('KeyO')) {
         this.settingsMenu.close();
+      } else if (this.missionMenu.isOpen && this.input.wasPressed('KeyJ')) {
+        this.missionMenu.close();
       }
       this.input.endFrame();
       return;
@@ -215,6 +248,10 @@ export class DrivingGame {
       this.skipMenuOpenFrames--;
     } else if (this.input.wasPressed('Escape') || this.input.wasPressed('KeyO')) {
       this.settingsMenu.open();
+      this.input.endFrame();
+      return;
+    } else if (this.input.wasPressed('KeyJ')) {
+      this.missionMenu.open();
       this.input.endFrame();
       return;
     }
@@ -227,18 +264,22 @@ export class DrivingGame {
     // Fast-travel to iconic locations (1-4)
     let teleportedThisFrame = false;
     if (this.input.wasPressed('Digit1')) {
+      this.missions.cancelMission();
       this.teleportAndLoad(0, 18, 0, 'NEO METRO CITY CIRCUIT');
       this.nextCheckpointIdx = 0;
       this.lapRunning = false;
       this.lapTimeSec = 0;
       teleportedThisFrame = true;
     } else if (this.input.wasPressed('Digit2')) {
+      this.missions.cancelMission();
       this.teleportAndLoad(0, -492, 0, 'GOLDEN BAY SUSPENSION BRIDGE');
       teleportedThisFrame = true;
     } else if (this.input.wasPressed('Digit3')) {
+      this.missions.cancelMission();
       this.teleportAndLoad(0, -965, 0, 'ALPINE MOUNTAIN HIGHWAY');
       teleportedThisFrame = true;
     } else if (this.input.wasPressed('Digit4')) {
+      this.missions.cancelMission();
       this.teleportAndLoad(-560, -160, Math.PI / 2, 'RED-ROCK CANYON');
       teleportedThisFrame = true;
     }
@@ -293,6 +334,22 @@ export class DrivingGame {
       const muted = this.audio.toggleMute();
       this.hud.showToast(muted ? 'AUDIO MUTED' : 'AUDIO ON');
     }
+    if (this.input.wasPressed('KeyX')) {
+      const cancelled = this.missions.cancelMission();
+      if (cancelled) {
+        this.hud.showToast(`MISSION CANCELLED — PRESS X TO RETRY OR J FOR MISSIONS`);
+      } else {
+        const lastId = this.missions.getLastMissionId();
+        const lastMission = lastId
+          ? this.missions.getCatalog().find((m) => m.id === lastId)
+          : null;
+        if (lastMission) {
+          this.launchMissionFromMenu(lastMission);
+        } else {
+          this.hud.showToast('PRESS J TO PICK A MISSION');
+        }
+      }
+    }
     if (this.input.wasPressed('KeyH')) {
       this.hud.toggleControls();
     }
@@ -336,7 +393,13 @@ export class DrivingGame {
         entryIntensity
       );
       this.audio.playWaterSplash(entryIntensity);
-      this.hud.showToast('SUBMERGED — RECOVERING TO ROADSIDE...', true);
+      const submergedFail = this.missions.failActiveMission('submerged');
+      if (submergedFail) {
+        this.audio.playMissionFail();
+        this.hud.showToast('SUBMERGED — MISSION FAILED', true);
+      } else {
+        this.hud.showToast('SUBMERGED — RECOVERING TO ROADSIDE...', true);
+      }
     }
 
     // Impact & stunt feedback
@@ -352,6 +415,9 @@ export class DrivingGame {
       // Extreme hard jump landing causes light chassis damage
       if (events.landedImpact > 0.72) {
         this.handleDamageImpact(events.landedImpact * 0.55, 0.7);
+      }
+      if (events.landedImpact > 0.45) {
+        this.handleFragileCargoImpact(events.landedImpact, 'landing');
       }
     }
 
@@ -378,6 +444,9 @@ export class DrivingGame {
       this.audio.playPropSmash(hit.kind, hit.impactSpeed);
       if (hit.kind === 'hydrant') {
         this.audio.playHydrantGeyser();
+      }
+      if (hit.kind !== 'cone') {
+        this.handleFragileCargoImpact(Math.min(1, hit.impactSpeed / 30), 'prop');
       }
       const puffColor =
         hit.kind === 'cone'
@@ -429,13 +498,16 @@ export class DrivingGame {
     // Pick strongest collision source (building wall, ambient traffic, or solid rural/park prop)
     let bestImpact = events.wallImpact;
     let bestMult = 1.0;
+    let bestSource: CargoImpactSource = 'wall';
     if (trafficImpact > bestImpact) {
       bestImpact = trafficImpact;
       bestMult = 1.15;
+      bestSource = 'traffic';
     }
     if (events.propImpact > bestImpact) {
       bestImpact = events.propImpact;
       bestMult = events.propDamageMultiplier;
+      bestSource = 'prop';
     }
 
     if (events.propImpact > 0.1 && events.propKind) {
@@ -450,6 +522,22 @@ export class DrivingGame {
 
     if (bestImpact > 0.1) {
       this.handleDamageImpact(bestImpact, bestMult);
+      this.handleFragileCargoImpact(bestImpact, bestSource);
+    }
+
+    // Update Point-to-Point Missions & Delivery Beacons
+    const missionEvents = this.missions.update(dt, this.elapsed, this.carPhysics.position);
+    if (missionEvents.started) {
+      this.audio.playMissionStart();
+      this.hud.showToast(
+        missionEvents.started.fragile
+          ? `FRAGILE MISSION: ${missionEvents.started.name.toUpperCase()} — DRIVE CLEAN!`
+          : `MISSION STARTED: ${missionEvents.started.name.toUpperCase()}`
+      );
+    } else if (missionEvents.completed) {
+      this.handleMissionCompleted(missionEvents.completed);
+    } else if (missionEvents.failed) {
+      this.handleMissionFailed(missionEvents.failed);
     }
 
     if (events.airTimeScored > 0) {
@@ -550,14 +638,17 @@ export class DrivingGame {
         lapNumber: this.lapNumber,
         lapTimeSec: this.lapTimeSec,
         bestLapSec: this.bestLapSec,
-      }
+      },
+      this.missions.getTelemetry(this.carPhysics.position)
     );
     this.minimap.render(
       this.carPhysics.position.x,
       this.carPhysics.position.z,
       this.carPhysics.yaw,
       this.nextCheckpointIdx,
-      this.ambientLife.getTrafficPoints()
+      this.ambientLife.getTrafficPoints(),
+      this.missions.getMinimapOverlay(),
+      this.elapsed
     );
   }
 
@@ -590,7 +681,11 @@ export class DrivingGame {
       this.wreckResetTimer = 1.65;
       this.audio.playWreckBoom();
       this.hud.flashDamage(1);
-      this.hud.showToast('CAR WRECKED (100%) — RESETTING...', true);
+      const wreckFail = this.missions.failActiveMission('wrecked');
+      this.hud.showToast(
+        wreckFail ? 'CAR WRECKED — MISSION FAILED' : 'CAR WRECKED (100%) — RESETTING...',
+        true
+      );
 
       // Dramatic fireball & heavy dark smoke plume on 100% wreck
       for (let i = 0; i < 18; i++) {
@@ -614,6 +709,64 @@ export class DrivingGame {
         `CRASH +${added}%  (${Math.round(this.carPhysics.damage)}% DMG)`,
         this.carPhysics.damage >= 70
       );
+    }
+  }
+
+  private launchMissionFromMenu(mission: MissionDefinition): void {
+    this.wreckResetTimer = 0;
+    this.submergedResetTimer = 0;
+    this.carPhysics.teleportTo(mission.startX, mission.startZ, mission.startYaw);
+    this.chunks.initAround(mission.startX, mission.startZ);
+    this.chaseCam.snap(this.camera, this.carPhysics);
+    const started = this.missions.startMission(mission.id);
+    if (started) {
+      this.audio.playMissionStart();
+      this.hud.showToast(
+        started.fragile
+          ? `FRAGILE MISSION: ${started.name.toUpperCase()} — DRIVE CLEAN!`
+          : `MISSION STARTED: ${started.name.toUpperCase()}`
+      );
+    }
+  }
+
+  private handleFragileCargoImpact(severity: number, source: CargoImpactSource): void {
+    const cargoEvent = this.missions.applyCargoImpact(severity, source);
+    if (!cargoEvent) return;
+    if (cargoEvent.failed) {
+      this.handleMissionFailed(cargoEvent.failed);
+      return;
+    }
+    this.audio.playCargoWarning(cargoEvent.remaining);
+    this.hud.showToast(
+      `CARGO DAMAGED -${cargoEvent.loss}% (${cargoEvent.remaining}% INTEGRITY)`,
+      true
+    );
+  }
+
+  private handleMissionCompleted(outcome: MissionOutcome): void {
+    this.carPhysics.totalScore += outcome.scoreAwarded;
+    this.carPhysics.boost = Math.min(100, this.carPhysics.boost + 60);
+    const progress = this.missions.getProgressSummary();
+    this.settingsMenu.updateMissionProgress(progress.completed, progress.total);
+    if (outcome.medal !== 'none') {
+      this.audio.playMissionComplete(outcome.medal);
+    }
+    const medalLabel = outcome.medal.toUpperCase();
+    const bestSuffix = outcome.isNewBest ? ' ★ NEW BEST' : '';
+    const cargoSuffix = outcome.fragile ? ` (${outcome.cargoIntegrity}% CARGO)` : '';
+    this.hud.showToast(
+      `${medalLabel} MEDAL! +${outcome.scoreAwarded}${cargoSuffix}${bestSuffix}`
+    );
+  }
+
+  private handleMissionFailed(outcome: MissionOutcome): void {
+    this.audio.playMissionFail();
+    if (outcome.failReason === 'cargo_destroyed') {
+      this.hud.showToast('CARGO DESTROYED — MISSION FAILED', true);
+    } else if (outcome.failReason === 'timeout') {
+      this.hud.showToast(`TIME EXPIRED — ${outcome.missionName.toUpperCase()} FAILED`, true);
+    } else {
+      this.hud.showToast(`MISSION FAILED: ${outcome.missionName.toUpperCase()}`, true);
     }
   }
 

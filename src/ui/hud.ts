@@ -2,6 +2,7 @@ import { CarPhysics } from '../vehicle/carPhysics';
 import { CameraMode } from '../camera/chaseCamera';
 import type { WeatherState } from '../world/weather';
 import type { BillboardProgress } from '../world/destructibles';
+import type { MissionTelemetry } from '../game/missions';
 
 export interface RaceTelemetry {
   zoneName: string;
@@ -20,6 +21,13 @@ function formatLapTime(sec: number): string {
   return `${String(mins).padStart(2, '0')}:${String(whole).padStart(2, '0')}.${tenths}`;
 }
 
+function formatDistance(meters: number): string {
+  if (meters >= 1000) {
+    return `${(meters / 1000).toFixed(2)} km`;
+  }
+  return `${Math.max(0, Math.round(meters))} m`;
+}
+
 export class Hud {
   private readonly speedEl: HTMLElement;
   private readonly gearEl: HTMLElement;
@@ -35,6 +43,16 @@ export class Hud {
   private readonly timeEl: HTMLElement;
   private readonly weatherEl: HTMLElement;
   private readonly billboardsEl: HTMLElement;
+  private readonly missionsBadgeEl: HTMLElement;
+  private readonly missionPanelEl: HTMLElement;
+  private readonly missionNameEl: HTMLElement;
+  private readonly missionFragileEl: HTMLElement;
+  private readonly missionTimerEl: HTMLElement;
+  private readonly missionDistEl: HTMLElement;
+  private readonly missionMedalEl: HTMLElement;
+  private readonly cargoRowEl: HTMLElement;
+  private readonly cargoPctEl: HTMLElement;
+  private readonly cargoMeterEl: HTMLProgressElement;
   private readonly fpsEl: HTMLElement;
   private readonly driftBannerEl: HTMLElement;
   private readonly toastEl: HTMLElement;
@@ -60,6 +78,16 @@ export class Hud {
     this.timeEl = document.getElementById('hud-time')!;
     this.weatherEl = document.getElementById('hud-weather')!;
     this.billboardsEl = document.getElementById('hud-billboards')!;
+    this.missionsBadgeEl = document.getElementById('hud-missions')!;
+    this.missionPanelEl = document.getElementById('hud-mission')!;
+    this.missionNameEl = document.getElementById('hud-mission-name')!;
+    this.missionFragileEl = document.getElementById('hud-mission-fragile')!;
+    this.missionTimerEl = document.getElementById('hud-mission-timer')!;
+    this.missionDistEl = document.getElementById('hud-mission-dist')!;
+    this.missionMedalEl = document.getElementById('hud-mission-medal')!;
+    this.cargoRowEl = document.getElementById('hud-cargo-row')!;
+    this.cargoPctEl = document.getElementById('hud-cargo-pct')!;
+    this.cargoMeterEl = document.getElementById('hud-cargo-meter') as HTMLProgressElement;
     this.fpsEl = document.getElementById('hud-fps')!;
     this.driftBannerEl = document.getElementById('hud-drift')!;
     this.toastEl = document.getElementById('hud-toast')!;
@@ -94,7 +122,8 @@ export class Hud {
     billboards: BillboardProgress,
     camMode: CameraMode,
     muted: boolean,
-    race: RaceTelemetry
+    race: RaceTelemetry,
+    mission?: MissionTelemetry
   ): void {
     this.speedEl.textContent = String(Math.round(car.speedKmh));
     this.gearEl.textContent = car.gear;
@@ -147,6 +176,10 @@ export class Hud {
     this.weatherEl.textContent = weatherLabel;
     this.weatherEl.className = `badge weather-${weatherState}`;
     this.billboardsEl.textContent = `SMASH ${billboards.smashed}/${billboards.total}`;
+    if (mission) {
+      this.missionsBadgeEl.textContent = `MISSIONS ${mission.completedCount}/${mission.totalCount} [J]`;
+      this.updateMissionPanel(mission);
+    }
     this.fpsEl.textContent = `${fps} FPS`;
     this.camBadgeEl.textContent = `CAM: ${camMode.toUpperCase()}`;
     this.audioBadgeEl.textContent = muted ? 'AUDIO: OFF' : 'AUDIO: ON';
@@ -166,6 +199,45 @@ export class Hud {
       if (this.toastTimer <= 0) {
         this.toastEl.classList.remove('visible');
       }
+    }
+  }
+
+  private updateMissionPanel(mission: MissionTelemetry): void {
+    const active = mission.state === 'active' && mission.activeMission !== null;
+    this.missionPanelEl.hidden = !active;
+    if (!active || !mission.activeMission) return;
+
+    const urgent = mission.remainingSec <= 10;
+    this.missionPanelEl.classList.toggle('is-fragile', mission.fragile);
+    this.missionPanelEl.classList.toggle('is-urgent', urgent);
+    this.missionPanelEl.classList.toggle('is-hit', mission.cargoHitFlash > 0.15);
+
+    this.missionNameEl.textContent = mission.activeMission.name;
+    this.missionFragileEl.hidden = !mission.fragile;
+
+    this.missionTimerEl.textContent = formatLapTime(mission.remainingSec);
+    this.missionTimerEl.classList.toggle('urgent', urgent);
+
+    this.missionDistEl.textContent = formatDistance(mission.distanceMeters);
+
+    const medalUpper = mission.targetMedal.toUpperCase();
+    this.missionMedalEl.textContent = `${medalUpper} ≤ ${mission.targetThresholdSec}s`;
+    this.missionMedalEl.className = `mission-stat-value medal-${mission.targetMedal}`;
+
+    this.cargoRowEl.hidden = !mission.fragile;
+    if (mission.fragile) {
+      const pct = Math.max(0, Math.min(100, Math.round(mission.cargoIntegrity)));
+      this.cargoPctEl.textContent = `${pct}%`;
+      this.cargoPctEl.classList.toggle('warn', pct > 35 && pct <= 70);
+      this.cargoPctEl.classList.toggle('critical', pct <= 35);
+      this.cargoMeterEl.value = pct;
+      const fill =
+        pct <= 35
+          ? 'linear-gradient(90deg, #ef4444, #f97316)'
+          : pct <= 70
+            ? 'linear-gradient(90deg, #eab308, #f59e0b)'
+            : '#22c55e';
+      this.cargoMeterEl.style.setProperty('--progress-bar-fill', fill);
     }
   }
 }

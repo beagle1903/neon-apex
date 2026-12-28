@@ -565,4 +565,97 @@ export class EngineAudio {
       osc.stop(t0 + 0.34);
     });
   }
+
+  playMissionStart(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+    const notes = [440, 554.37, 659.25];
+    notes.forEach((f, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      const t0 = now + idx * 0.065;
+      osc.frequency.setValueAtTime(f, t0);
+      gain.gain.setValueAtTime(0.18, t0);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.24);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.26);
+    });
+  }
+
+  playMissionComplete(medal: 'bronze' | 'silver' | 'gold'): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+    const notes =
+      medal === 'gold'
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.51]
+        : medal === 'silver'
+          ? [493.88, 622.25, 739.99, 987.77]
+          : [440, 554.37, 659.25, 880];
+    notes.forEach((f, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      const t0 = now + idx * 0.07;
+      osc.frequency.setValueAtTime(f, t0);
+      gain.gain.setValueAtTime(0.2, t0);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.42);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.44);
+    });
+  }
+
+  playCargoWarning(remainingIntegrity: number): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+    const urgency = 1 - Math.max(0, Math.min(100, remainingIntegrity)) / 100;
+    const baseFreq = 680 + urgency * 320;
+    for (let i = 0; i < 2; i++) {
+      const t0 = now + i * 0.11;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(baseFreq, t0);
+      osc.frequency.setValueAtTime(baseFreq * 0.84, t0 + 0.045);
+      gain.gain.setValueAtTime(0.11, t0);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.09);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.1);
+    }
+  }
+
+  playMissionFail(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+    const notes = [330, 277.18, 220];
+    notes.forEach((f, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 640;
+
+      const t0 = now + idx * 0.11;
+      osc.frequency.setValueAtTime(f, t0);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.88, t0 + 0.24);
+      gain.gain.setValueAtTime(0.16, t0);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.26);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.28);
+    });
+  }
 }

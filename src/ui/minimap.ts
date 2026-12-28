@@ -1,6 +1,7 @@
 import { CITY_CIRCUIT_CHECKPOINTS, CITY_CONFIG } from '../world/cityData';
 import { getCanyonRoadCenterZ, getRoadCenterX } from '../world/worldData';
 import { TrafficPoint } from '../world/ambientLife';
+import type { MinimapMissionOverlay } from '../game/missions';
 
 export class Minimap {
   private readonly canvas: HTMLCanvasElement;
@@ -22,7 +23,9 @@ export class Minimap {
     playerZ: number,
     playerYaw: number,
     nextCpIdx: number,
-    traffic: readonly TrafficPoint[]
+    traffic: readonly TrafficPoint[],
+    missionOverlay?: MinimapMissionOverlay,
+    elapsedSec = 0
   ): void {
     const ctx = this.ctx;
     const s = this.size;
@@ -152,6 +155,51 @@ export class Minimap {
       ctx.fill();
     }
 
+    // 8.5 Mission Start Pads (when idle) or Pulsing Active Mission Target Beacon
+    if (missionOverlay) {
+      for (const pad of missionOverlay.startPads) {
+        if (
+          Math.abs(pad.x - playerX) > this.worldRadius * 1.15 ||
+          Math.abs(pad.z - playerZ) > this.worldRadius * 1.15
+        ) {
+          continue;
+        }
+        const padColor = pad.completed ? '#22c55e' : pad.fragile ? '#f59e0b' : '#38bdf8';
+        ctx.strokeStyle = padColor;
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(pad.x, pad.z, 17, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = padColor;
+        ctx.beginPath();
+        ctx.arc(pad.x, pad.z, 7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      if (missionOverlay.activeTarget) {
+        const tgt = missionOverlay.activeTarget;
+        const pulse = 0.5 + 0.5 * Math.sin(elapsedSec * (tgt.urgent ? 9 : 5));
+        const tgtColor = tgt.urgent ? '#f97316' : tgt.fragile ? '#facc15' : '#22c55e';
+
+        ctx.strokeStyle = tgtColor;
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(tgt.x, tgt.z, 22 + pulse * 14, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = tgtColor;
+        ctx.beginPath();
+        ctx.arc(tgt.x, tgt.z, 16, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(tgt.x, tgt.z, 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
     ctx.restore();
 
     // If next checkpoint is outside radar radius, draw directional edge pip
@@ -172,6 +220,41 @@ export class Minimap {
         ctx.beginPath();
         ctx.arc(ex, ey, 5.5, 0, Math.PI * 2);
         ctx.fill();
+      }
+    }
+
+    // Active Mission edge-clamped directional GPS arrow when target is off-radar
+    if (missionOverlay?.activeTarget) {
+      const tgt = missionOverlay.activeTarget;
+      const dx = tgt.x - playerX;
+      const dz = tgt.z - playerZ;
+      const dist = Math.hypot(dx, dz);
+      if (dist > this.worldRadius * 0.84) {
+        const cos = Math.cos(playerYaw);
+        const sin = Math.sin(playerYaw);
+        const rx = dx * cos - dz * sin;
+        const rz = dx * sin + dz * cos;
+        const angle = Math.atan2(rz, rx);
+        const edgeR = half - 13;
+        const ex = half + Math.cos(angle) * edgeR;
+        const ey = half + Math.sin(angle) * edgeR;
+        const arrowColor = tgt.urgent ? '#f97316' : tgt.fragile ? '#facc15' : '#22c55e';
+
+        ctx.save();
+        ctx.translate(ex, ey);
+        ctx.rotate(angle);
+        ctx.fillStyle = arrowColor;
+        ctx.strokeStyle = '#081226';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(9, 0);
+        ctx.lineTo(-6, -6);
+        ctx.lineTo(-3, 0);
+        ctx.lineTo(-6, 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
       }
     }
 
