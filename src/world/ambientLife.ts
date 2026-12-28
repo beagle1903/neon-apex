@@ -5,7 +5,7 @@ import {
   getCanyonRoadSlopeZ,
   getCanyonRoadYaw,
   getRoadCenterX,
-  getRoadYaw,
+  getRoadSlopeX,
   sampleSurface,
 } from './worldData';
 import { TRAFFIC_LIGHT_CONFIG, getIntersectionSignal } from './trafficLights';
@@ -32,6 +32,7 @@ export interface TrafficCarDebug {
   x: number;
   y: number;
   z: number;
+  yaw: number;
   axis: 'x' | 'z';
   dir: 1 | -1;
   currentSpeed: number;
@@ -229,6 +230,7 @@ export class AmbientLifeSystem {
         x: c.x,
         y: c.y,
         z: c.z,
+        yaw: c.yaw,
         axis: c.axis,
         dir: c.dir,
         currentSpeed: c.currentSpeed,
@@ -507,14 +509,18 @@ export class AmbientLifeSystem {
     if (car.route === 'alpine_bridge' || car.route === 'south_highway') {
       const z = car.progress;
       const centerX = getRoadCenterX(z);
-      const roadYaw = getRoadYaw(z);
-      car.x = centerX + Math.cos(roadYaw) * car.laneOffset;
-      car.z = z - Math.sin(roadYaw) * car.laneOffset;
-      car.yaw = car.dir === -1 ? roadYaw : roadYaw + Math.PI;
+      const slopeX = getRoadSlopeX(z);
+      const invLen = 1 / Math.hypot(1, slopeX);
+      // Northbound (-Z) unit tangent is (-slopeX, -1) * invLen; right-hand normal is (1, -slopeX) * invLen
+      const normX = invLen;
+      const normZ = -slopeX * invLen;
+      car.x = centerX + normX * car.laneOffset;
+      car.z = z + normZ * car.laneOffset;
+      const fwdX = car.dir * slopeX * invLen;
+      const fwdZ = car.dir * invLen;
+      car.yaw = Math.atan2(-fwdX, -fwdZ);
 
       const curY = sampleSurface(car.x, car.z).height;
-      const fwdX = -Math.sin(car.yaw);
-      const fwdZ = -Math.cos(car.yaw);
       const aheadY = sampleSurface(car.x + fwdX * 3.0, car.z + fwdZ * 3.0).height;
       car.y = curY;
       car.pitch = Math.max(-0.35, Math.min(0.35, Math.atan2(aheadY - curY, 3.0)));

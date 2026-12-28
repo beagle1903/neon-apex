@@ -176,7 +176,10 @@ function getCanyonRoadBaseHeight(x: number): number {
   const cz = getCanyonRoadCenterZ(x);
   const distFromFlat = CITY_CONFIG.MIN_X - x;
   const blend = smoothstep(20, 160, distFromFlat);
-  const rolling = fbm2D(x * 0.0024, cz * 0.0024, 3, 4242) * 16 + 7;
+  const rolling = Math.max(
+    CITY_CONFIG.WATER_Y + 2.5,
+    fbm2D(x * 0.0024, cz * 0.0024, 3, 4242) * 16 + 7
+  );
   return CITY_CONFIG.GROUND_Y * (1 - blend) + rolling * blend;
 }
 

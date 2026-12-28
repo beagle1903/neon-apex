@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { AmbientLifeSystem } from './ambientLife';
 import { DENSITY_MULTIPLIERS } from '../game/settings';
+import { getRoadSignedDistance } from './worldData';
 
 describe('AmbientLifeSystem — Smarter Traffic, Horns & Highways (T-09/T-10/T-11)', () => {
   it('populates two-way traffic across city, Golden Bay/Alpine, Canyon, and South highways even on Low density', () => {
@@ -31,12 +32,14 @@ describe('AmbientLifeSystem — Smarter Traffic, Horns & Highways (T-09/T-10/T-1
 
     let sawRedStop = false;
     let t = 0;
-    for (let step = 0; step < 260; step++) {
-      ambient.update(0.05, t, farPlayer, zeroVel);
-      t += 0.05;
-      const snap = ambient.getActiveTrafficSnapshot();
-      if (snap.some((c) => c.route === 'city' && c.braking && c.currentSpeed < 2.0)) {
-        sawRedStop = true;
+    for (let step = 0; step < 140; step++) {
+      ambient.update(0.1, t, farPlayer, zeroVel);
+      t += 0.1;
+      if (!sawRedStop && step % 4 === 0) {
+        const snap = ambient.getActiveTrafficSnapshot();
+        if (snap.some((c) => c.route === 'city' && c.braking && c.currentSpeed < 2.0)) {
+          sawRedStop = true;
+        }
       }
     }
 
@@ -65,5 +68,45 @@ describe('AmbientLifeSystem — Smarter Traffic, Horns & Highways (T-09/T-10/T-1
     // Immediate next frame should NOT re-trigger due to cooldown
     const second = ambient.update(0.05, 1.05, playerPos, playerVel);
     expect(second.hornTriggered).toBe(false);
+  });
+
+  it('aligns curved Alpine, South, and Canyon highway vehicle headings and lane offsets with the spline tangent', () => {
+    const ambient = new AmbientLifeSystem();
+    const farPlayer = new THREE.Vector3(2000, 4, 2000);
+    const zeroVel = new THREE.Vector3(0, 0, 0);
+
+    const before = ambient.getActiveTrafficSnapshot();
+    ambient.update(0.05, 0.05, farPlayer, zeroVel);
+    const after = ambient.getActiveTrafficSnapshot();
+
+    let checkedCurvedHighwayCars = 0;
+    for (let i = 0; i < before.length; i++) {
+      const prev = before[i];
+      const next = after[i];
+      if (prev.route === 'city') continue;
+
+      const dx = next.x - prev.x;
+      const dz = next.z - prev.z;
+      const moved = Math.hypot(dx, dz);
+      // Skip wrapped cars or stationary cars
+      if (moved < 0.2 || moved > 5) continue;
+
+      const motionX = dx / moved;
+      const motionZ = dz / moved;
+      const fwdX = -Math.sin(next.yaw);
+      const fwdZ = -Math.cos(next.yaw);
+      const dot = motionX * fwdX + motionZ * fwdZ;
+
+      // Heading must align closely with actual spline travel direction (dot > 0.998 => < 3.6 deg)
+      expect(dot).toBeGreaterThan(0.998);
+
+      // Lateral lane offset from road centerline should remain ~3.5m on curved sections
+      const signedDist = Math.abs(getRoadSignedDistance(next.x, next.z));
+      expect(signedDist).toBeGreaterThan(3.0);
+      expect(signedDist).toBeLessThan(4.0);
+      checkedCurvedHighwayCars++;
+    }
+
+    expect(checkedCurvedHighwayCars).toBeGreaterThan(10);
   });
 });

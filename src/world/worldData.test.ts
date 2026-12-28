@@ -31,11 +31,15 @@ describe('worldData.sampleSurface', () => {
     expect(sample.height).toBeLessThan(POND_WATER_Y - 1);
   });
 
-  it('classifies Red-Rock Canyon highway centerline as dry road', () => {
-    const x = -720;
-    const z = getCanyonRoadCenterZ(x);
-    const sample = sampleSurface(x, z);
-    expect(sample.surface).toBe('road');
-    expect(sample.waterSurfaceY).toBeNull();
+  it('classifies the entire Red-Rock Canyon highway corridor as dry road above WATER_Y', () => {
+    for (let x = -1350; x <= -485; x += 5) {
+      const cz = getCanyonRoadCenterZ(x);
+      for (const laneOff of [-3.5, 0, 3.5]) {
+        const sample = sampleSurface(x, cz + laneOff);
+        expect(sample.surface).toBe('road');
+        expect(sample.waterSurfaceY).toBeNull();
+        expect(sample.height).toBeGreaterThan(CITY_CONFIG.WATER_Y + 0.5);
+      }
+    }
   });
 });
