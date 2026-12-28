@@ -2,6 +2,7 @@ import { CITY_CIRCUIT_CHECKPOINTS, CITY_CONFIG } from '../world/cityData';
 import { getCanyonRoadCenterZ, getRoadCenterX } from '../world/worldData';
 import { TrafficPoint } from '../world/ambientLife';
 import type { MinimapMissionOverlay } from '../game/missions';
+import type { MinimapPoliceOverlay } from '../world/policeSystem';
 
 export class Minimap {
   private readonly canvas: HTMLCanvasElement;
@@ -25,7 +26,8 @@ export class Minimap {
     nextCpIdx: number,
     traffic: readonly TrafficPoint[],
     missionOverlay?: MinimapMissionOverlay,
-    elapsedSec = 0
+    elapsedSec = 0,
+    policeOverlay?: MinimapPoliceOverlay
   ): void {
     const ctx = this.ctx;
     const s = this.size;
@@ -146,6 +148,66 @@ export class Minimap {
       ctx.fill();
     }
 
+    // 7.8 Police Pursuit Escape Search Radius & Flashing Interceptor Blips
+    if (policeOverlay?.active) {
+      const isCooldown = policeOverlay.state === 'cooldown';
+      const flashToggle = Math.floor(elapsedSec * 7.5) % 2 === 0;
+
+      // Dashed Escape Search Radius ring around last sighting center
+      ctx.save();
+      ctx.fillStyle = isCooldown
+        ? 'rgba(56, 189, 248, 0.09)'
+        : flashToggle
+          ? 'rgba(239, 68, 68, 0.09)'
+          : 'rgba(59, 130, 246, 0.09)';
+      ctx.beginPath();
+      ctx.arc(
+        policeOverlay.searchCenterX,
+        policeOverlay.searchCenterZ,
+        policeOverlay.escapeRadius,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      ctx.strokeStyle = isCooldown
+        ? 'rgba(56, 189, 248, 0.9)'
+        : flashToggle
+          ? 'rgba(239, 68, 68, 0.92)'
+          : 'rgba(59, 130, 246, 0.92)';
+      ctx.lineWidth = 6;
+      ctx.setLineDash([16, 11]);
+      ctx.lineDashOffset = -elapsedSec * 28;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // Flashing red/blue police interceptor blips
+      for (const u of policeOverlay.units) {
+        if (
+          Math.abs(u.x - playerX) > this.worldRadius * 1.05 ||
+          Math.abs(u.z - playerZ) > this.worldRadius * 1.05
+        ) {
+          continue;
+        }
+        const unitRed = Math.floor(elapsedSec * 9 + u.flashPhase * 3) % 2 === 0;
+        ctx.fillStyle = unitRed ? 'rgba(239, 68, 68, 0.35)' : 'rgba(59, 130, 246, 0.35)';
+        ctx.beginPath();
+        ctx.arc(u.x, u.z, 17, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = unitRed ? '#ef4444' : '#3b82f6';
+        ctx.beginPath();
+        ctx.arc(u.x, u.z, 10.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(u.x, u.z, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
     // 8. Active Next Checkpoint dot
     const activeCp = CITY_CIRCUIT_CHECKPOINTS[nextCpIdx];
     if (activeCp) {
@@ -255,6 +317,30 @@ export class Minimap {
         ctx.fill();
         ctx.stroke();
         ctx.restore();
+      }
+    }
+
+    // Off-radar flashing police interceptor edge pips during active pursuit
+    if (policeOverlay?.active) {
+      const cos = Math.cos(playerYaw);
+      const sin = Math.sin(playerYaw);
+      const edgeR = half - 10;
+      for (const u of policeOverlay.units) {
+        const dx = u.x - playerX;
+        const dz = u.z - playerZ;
+        const dist = Math.hypot(dx, dz);
+        if (dist > this.worldRadius * 0.9) {
+          const rx = dx * cos - dz * sin;
+          const rz = dx * sin + dz * cos;
+          const angle = Math.atan2(rz, rx);
+          const ex = half + Math.cos(angle) * edgeR;
+          const ey = half + Math.sin(angle) * edgeR;
+          const unitRed = Math.floor(elapsedSec * 9 + u.flashPhase * 3) % 2 === 0;
+          ctx.fillStyle = unitRed ? '#ef4444' : '#3b82f6';
+          ctx.beginPath();
+          ctx.arc(ex, ey, 5, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
 

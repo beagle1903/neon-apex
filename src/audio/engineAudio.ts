@@ -8,6 +8,12 @@ export class EngineAudio {
   private screechGain: GainNode | null = null;
   private windGain: GainNode | null = null;
   private rainGain: GainNode | null = null;
+  private sirenOsc1: OscillatorNode | null = null;
+  private sirenOsc2: OscillatorNode | null = null;
+  private sirenFilter: BiquadFilterNode | null = null;
+  private sirenGain: GainNode | null = null;
+  private sirenPhase = 0;
+  private lastAudioTime = 0;
 
   muted = false;
   paused = false;
@@ -127,6 +133,37 @@ export class EngineAudio {
       rainSrc.start();
       this.rainGain = rainGain;
 
+      // Police Interceptor wail/yelp siren voice (routes through masterGain so Mute/Pause apply automatically)
+      const sirenFilter = ctx.createBiquadFilter();
+      sirenFilter.type = 'bandpass';
+      sirenFilter.frequency.value = 1080;
+      sirenFilter.Q.value = 1.8;
+
+      const sirenGain = ctx.createGain();
+      sirenGain.gain.value = 0;
+
+      const sirenOsc1 = ctx.createOscillator();
+      sirenOsc1.type = 'sawtooth';
+      sirenOsc1.frequency.value = 680;
+
+      const sirenOsc2 = ctx.createOscillator();
+      sirenOsc2.type = 'triangle';
+      sirenOsc2.frequency.value = 684;
+
+      sirenOsc1.connect(sirenFilter);
+      sirenOsc2.connect(sirenFilter);
+      sirenFilter.connect(sirenGain);
+      sirenGain.connect(master);
+
+      sirenOsc1.start();
+      sirenOsc2.start();
+
+      this.sirenOsc1 = sirenOsc1;
+      this.sirenOsc2 = sirenOsc2;
+      this.sirenFilter = sirenFilter;
+      this.sirenGain = sirenGain;
+      this.lastAudioTime = ctx.currentTime;
+
       this.initialized = true;
     } catch {
       // Ignore if audio context cannot be created
@@ -159,13 +196,18 @@ export class EngineAudio {
     isBoosting: boolean,
     onAsphalt: boolean,
     isSubmerged = false,
-    rainIntensity = 0
+    rainIntensity = 0,
+    policeSirenIntensity = 0,
+    policeSirenUrgency = 0
   ): void {
     if (!this.initialized || !this.ctx || !this.osc1 || !this.osc2 || !this.engineFilter || !this.engineGain) {
       return;
     }
 
     const now = this.ctx.currentTime;
+    const audioDt = Math.max(0, Math.min(0.1, now - this.lastAudioTime));
+    this.lastAudioTime = now;
+
     const baseFreq = isSubmerged ? 38 : 52 + rpm * 135 + (isBoosting ? 28 : 0);
     this.osc1.frequency.setTargetAtTime(baseFreq, now, 0.06);
     this.osc2.frequency.setTargetAtTime(baseFreq * 0.502, now, 0.06);
@@ -189,6 +231,26 @@ export class EngineAudio {
       const clampedRain = Math.max(0, Math.min(1, rainIntensity));
       const rainLevel = isSubmerged ? 0 : clampedRain * 0.085;
       this.rainGain.gain.setTargetAtTime(rainLevel, now, 0.15);
+    }
+
+    if (this.sirenGain && this.sirenOsc1 && this.sirenOsc2 && this.sirenFilter) {
+      const clampedIntensity = Math.max(0, Math.min(1, policeSirenIntensity));
+      const clampedUrgency = Math.max(0, Math.min(1, policeSirenUrgency));
+      if (clampedIntensity > 0.005 && !isSubmerged) {
+        // Blend smoothly between slow Wail (~0.26 Hz) and rapid Yelp (~1.95 Hz)
+        const sweepHz = 0.26 + clampedUrgency * 1.69;
+        this.sirenPhase = (this.sirenPhase + audioDt * sweepHz) % 1;
+        const sweep = 0.5 - 0.5 * Math.cos(this.sirenPhase * Math.PI * 2);
+        const lowF = 620 + clampedUrgency * 60;
+        const highF = 1360 + clampedUrgency * 160;
+        const freq = lowF + sweep * (highF - lowF);
+        this.sirenOsc1.frequency.setTargetAtTime(freq, now, 0.025);
+        this.sirenOsc2.frequency.setTargetAtTime(freq * 1.006, now, 0.025);
+        this.sirenFilter.frequency.setTargetAtTime(freq * 1.15, now, 0.03);
+        this.sirenGain.gain.setTargetAtTime(clampedIntensity * 0.16, now, 0.06);
+      } else {
+        this.sirenGain.gain.setTargetAtTime(0, now, 0.08);
+      }
     }
   }
 
@@ -656,6 +718,72 @@ export class EngineAudio {
       gain.connect(this.masterGain);
       osc.start(t0);
       osc.stop(t0 + 0.28);
+    });
+  }
+
+  playPoliceDispatch(heatLevel = 1): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+    const baseF = 860 + Math.min(5, Math.max(1, heatLevel)) * 75;
+
+    // Crisp dual-beep radio dispatch chirp
+    for (let i = 0; i < 2; i++) {
+      const t0 = now + i * 0.095;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(i === 0 ? baseF : baseF * 1.24, t0);
+      gain.gain.setValueAtTime(0.09, t0);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.075);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.085);
+    }
+  }
+
+  playPoliceBusted(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+    const notes = [392, 311.13, 233.08, 174.61];
+    notes.forEach((f, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      filter.type = 'lowpass';
+      filter.frequency.value = 720;
+      const t0 = now + idx * 0.12;
+      osc.frequency.setValueAtTime(f, t0);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.9, t0 + 0.26);
+      gain.gain.setValueAtTime(0.18, t0);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.28);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.3);
+    });
+  }
+
+  playPoliceEscaped(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+    const notes = [440, 554.37, 659.25, 880, 1108.73];
+    notes.forEach((f, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      const t0 = now + idx * 0.065;
+      osc.frequency.setValueAtTime(f, t0);
+      gain.gain.setValueAtTime(0.19, t0);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.38);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.4);
     });
   }
 }

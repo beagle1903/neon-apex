@@ -159,6 +159,247 @@ canvas#game {
   border-color: rgba(56, 189, 248, 0.38);
 }
 
+.badge.police-badge {
+  color: #93c5fd;
+  border-color: rgba(59, 130, 246, 0.38);
+}
+
+.badge.police-badge.is-off {
+  color: #94a3b8;
+  border-color: rgba(148, 163, 184, 0.25);
+}
+
+.badge.police-badge.is-pursuit {
+  color: #fecaca;
+  border-color: rgba(239, 68, 68, 0.72);
+  background: rgba(127, 29, 29, 0.62);
+}
+
+.police-panel {
+  width: min(320px, 100%);
+  background: rgba(15, 23, 42, 0.82);
+  backdrop-filter: blur(10px);
+  border: 1.5px solid rgba(59, 130, 246, 0.55);
+  border-radius: 14px;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+.police-panel[hidden] {
+  display: none;
+}
+
+.police-panel.is-pursuit {
+  animation: policeBorderStrobe 0.65s infinite alternate;
+}
+
+.police-panel.is-cooldown {
+  border-color: rgba(56, 189, 248, 0.72);
+  box-shadow: 0 0 22px rgba(56, 189, 248, 0.26);
+}
+
+.police-panel.is-busted {
+  border-color: rgba(239, 68, 68, 0.95);
+  box-shadow: 0 0 26px rgba(239, 68, 68, 0.45);
+}
+
+.police-panel.is-escaped {
+  border-color: rgba(34, 197, 94, 0.85);
+  box-shadow: 0 0 24px rgba(34, 197, 94, 0.32);
+}
+
+@keyframes policeBorderStrobe {
+  from {
+    border-color: rgba(239, 68, 68, 0.92);
+    box-shadow: 0 0 22px rgba(239, 68, 68, 0.34);
+  }
+  to {
+    border-color: rgba(59, 130, 246, 0.92);
+    box-shadow: 0 0 22px rgba(59, 130, 246, 0.34);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .police-panel.is-pursuit {
+    animation: none;
+    border-color: rgba(239, 68, 68, 0.85);
+  }
+}
+
+.police-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.police-state-chip {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.25);
+  border: 1px solid rgba(239, 68, 68, 0.6);
+  color: #fecaca;
+}
+
+.police-panel.is-cooldown .police-state-chip {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(56, 189, 248, 0.6);
+  color: #bae6fd;
+}
+
+.police-panel.is-busted .police-state-chip {
+  background: rgba(220, 38, 38, 0.45);
+  border-color: rgba(248, 113, 113, 0.85);
+  color: #ffffff;
+}
+
+.police-panel.is-escaped .police-state-chip {
+  background: rgba(34, 197, 94, 0.28);
+  border-color: rgba(74, 222, 128, 0.72);
+  color: #bbf7d0;
+}
+
+.police-units-label {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+}
+
+.police-heat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.police-heat-label {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: #f8fafc;
+}
+
+.police-stars {
+  font-size: 16px;
+  letter-spacing: 2px;
+  color: #facc15;
+  text-shadow: 0 0 10px rgba(250, 204, 21, 0.55);
+  line-height: 1;
+}
+
+.police-panel.is-heat-high .police-stars {
+  color: #f87171;
+  text-shadow: 0 0 12px rgba(239, 68, 68, 0.65);
+}
+
+.police-subbar-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.police-subbar-group[hidden] {
+  display: none;
+}
+
+.busted-label,
+.busted-pct {
+  color: #f87171;
+}
+
+.cooldown-label,
+.cooldown-pct {
+  color: #38bdf8;
+}
+
+.police-subbar-pct {
+  font-size: 11px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Native <progress> styled per Modern Web Guidance */
+.police-progress {
+  appearance: none;
+  border: 0 solid;
+  inline-size: 100%;
+  block-size: 8px;
+  border-radius: 999px;
+  overflow: clip;
+  background: rgba(255, 255, 255, 0.14);
+  --progress-bar-fill: linear-gradient(90deg, #f59e0b, #ef4444);
+}
+
+.police-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+.police-progress::-webkit-progress-value {
+  background: var(--progress-bar-fill);
+  border-radius: 999px;
+  transition: inline-size 0.1s ease-out;
+}
+
+.police-progress::-moz-progress-bar {
+  background: var(--progress-bar-fill);
+  border-radius: 999px;
+  transition: inline-size 0.1s ease-out;
+}
+
+.police-progress.busted-progress {
+  block-size: 9px;
+  --progress-bar-fill: linear-gradient(90deg, #ef4444, #dc2626);
+}
+
+.police-progress.cooldown-progress {
+  block-size: 9px;
+  --progress-bar-fill: linear-gradient(90deg, #38bdf8, #22c55e);
+}
+
+.pursuit-banner {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.92);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  font-size: 28px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  padding: 6px 20px;
+  border-radius: 12px;
+  border: 1.5px solid transparent;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.72);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.pursuit-banner.visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.pursuit-banner.is-busted {
+  background: rgba(185, 28, 28, 0.9);
+  border-color: rgba(252, 165, 165, 0.8);
+  color: #ffffff;
+  box-shadow: 0 0 32px rgba(239, 68, 68, 0.55);
+}
+
+.pursuit-banner.is-escaped {
+  background: rgba(21, 128, 61, 0.9);
+  border-color: rgba(134, 239, 172, 0.8);
+  color: #ffffff;
+  box-shadow: 0 0 32px rgba(34, 197, 94, 0.5);
+}
+
 .mission-panel {
   width: min(388px, 100%);
   background: rgba(15, 23, 42, 0.78);

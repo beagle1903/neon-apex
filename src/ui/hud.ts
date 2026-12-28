@@ -3,6 +3,7 @@ import { CameraMode } from '../camera/chaseCamera';
 import type { WeatherState } from '../world/weather';
 import type { BillboardProgress } from '../world/destructibles';
 import type { MissionTelemetry } from '../game/missions';
+import type { PoliceTelemetry } from '../world/policeSystem';
 
 export interface RaceTelemetry {
   zoneName: string;
@@ -53,6 +54,20 @@ export class Hud {
   private readonly cargoRowEl: HTMLElement;
   private readonly cargoPctEl: HTMLElement;
   private readonly cargoMeterEl: HTMLProgressElement;
+  private readonly policeBadgeEl: HTMLElement;
+  private readonly policePanelEl: HTMLElement;
+  private readonly policeStateEl: HTMLElement;
+  private readonly policeUnitsEl: HTMLElement;
+  private readonly policeHeatLabelEl: HTMLElement;
+  private readonly policeStarsEl: HTMLElement;
+  private readonly policeHeatMeterEl: HTMLProgressElement;
+  private readonly policeBustedRowEl: HTMLElement;
+  private readonly policeBustedPctEl: HTMLElement;
+  private readonly policeBustedMeterEl: HTMLProgressElement;
+  private readonly policeCooldownRowEl: HTMLElement;
+  private readonly policeCooldownPctEl: HTMLElement;
+  private readonly policeCooldownMeterEl: HTMLProgressElement;
+  private readonly pursuitBannerEl: HTMLElement;
   private readonly fpsEl: HTMLElement;
   private readonly driftBannerEl: HTMLElement;
   private readonly toastEl: HTMLElement;
@@ -88,6 +103,24 @@ export class Hud {
     this.cargoRowEl = document.getElementById('hud-cargo-row')!;
     this.cargoPctEl = document.getElementById('hud-cargo-pct')!;
     this.cargoMeterEl = document.getElementById('hud-cargo-meter') as HTMLProgressElement;
+    this.policeBadgeEl = document.getElementById('hud-police-badge')!;
+    this.policePanelEl = document.getElementById('hud-police')!;
+    this.policeStateEl = document.getElementById('hud-police-state')!;
+    this.policeUnitsEl = document.getElementById('hud-police-units')!;
+    this.policeHeatLabelEl = document.getElementById('hud-police-heat-label')!;
+    this.policeStarsEl = document.getElementById('hud-police-stars')!;
+    this.policeHeatMeterEl = document.getElementById('hud-police-heat-meter') as HTMLProgressElement;
+    this.policeBustedRowEl = document.getElementById('hud-police-busted-row')!;
+    this.policeBustedPctEl = document.getElementById('hud-police-busted-pct')!;
+    this.policeBustedMeterEl = document.getElementById(
+      'hud-police-busted-meter'
+    ) as HTMLProgressElement;
+    this.policeCooldownRowEl = document.getElementById('hud-police-cooldown-row')!;
+    this.policeCooldownPctEl = document.getElementById('hud-police-cooldown-pct')!;
+    this.policeCooldownMeterEl = document.getElementById(
+      'hud-police-cooldown-meter'
+    ) as HTMLProgressElement;
+    this.pursuitBannerEl = document.getElementById('hud-pursuit-banner')!;
     this.fpsEl = document.getElementById('hud-fps')!;
     this.driftBannerEl = document.getElementById('hud-drift')!;
     this.toastEl = document.getElementById('hud-toast')!;
@@ -123,7 +156,8 @@ export class Hud {
     camMode: CameraMode,
     muted: boolean,
     race: RaceTelemetry,
-    mission?: MissionTelemetry
+    mission?: MissionTelemetry,
+    police?: PoliceTelemetry
   ): void {
     this.speedEl.textContent = String(Math.round(car.speedKmh));
     this.gearEl.textContent = car.gear;
@@ -179,6 +213,9 @@ export class Hud {
     if (mission) {
       this.missionsBadgeEl.textContent = `MISSIONS ${mission.completedCount}/${mission.totalCount} [J]`;
       this.updateMissionPanel(mission);
+    }
+    if (police) {
+      this.updatePolicePanel(police);
     }
     this.fpsEl.textContent = `${fps} FPS`;
     this.camBadgeEl.textContent = `CAM: ${camMode.toUpperCase()}`;
@@ -238,6 +275,89 @@ export class Hud {
             ? 'linear-gradient(90deg, #eab308, #f59e0b)'
             : '#22c55e';
       this.cargoMeterEl.style.setProperty('--progress-bar-fill', fill);
+    }
+  }
+
+  private updatePolicePanel(police: PoliceTelemetry): void {
+    const inActiveChase =
+      police.enabled && (police.state === 'pursuit' || police.state === 'cooldown');
+    this.policeBadgeEl.textContent = police.enabled ? 'POLICE: ON [P]' : 'POLICE: OFF [P]';
+    this.policeBadgeEl.classList.toggle('is-off', !police.enabled);
+    this.policeBadgeEl.classList.toggle('is-pursuit', inActiveChase);
+
+    const showPanel =
+      police.enabled &&
+      (police.heatLevel > 0 || police.state === 'busted' || police.state === 'escaped');
+    this.policePanelEl.hidden = !showPanel;
+
+    // Outcome center banner for BUSTED / ESCAPED
+    if (police.enabled && police.state === 'busted') {
+      this.pursuitBannerEl.textContent =
+        police.lastOutcomePenalty > 0
+          ? `BUSTED!  -${police.lastOutcomePenalty.toLocaleString()} PTS`
+          : 'BUSTED!';
+      this.pursuitBannerEl.classList.add('visible', 'is-busted');
+      this.pursuitBannerEl.classList.remove('is-escaped');
+    } else if (police.enabled && police.state === 'escaped') {
+      this.pursuitBannerEl.textContent = `ESCAPED!  +${police.lastOutcomeBonus.toLocaleString()} PTS`;
+      this.pursuitBannerEl.classList.add('visible', 'is-escaped');
+      this.pursuitBannerEl.classList.remove('is-busted');
+    } else {
+      this.pursuitBannerEl.classList.remove('visible', 'is-busted', 'is-escaped');
+    }
+
+    if (!showPanel) return;
+
+    this.policePanelEl.classList.toggle('is-pursuit', police.state === 'pursuit');
+    this.policePanelEl.classList.toggle('is-cooldown', police.state === 'cooldown');
+    this.policePanelEl.classList.toggle('is-busted', police.state === 'busted');
+    this.policePanelEl.classList.toggle('is-escaped', police.state === 'escaped');
+    this.policePanelEl.classList.toggle('is-heat-high', police.heatLevel >= 4);
+
+    this.policeStateEl.textContent =
+      police.state === 'cooldown'
+        ? 'COOLDOWN'
+        : police.state === 'busted'
+          ? 'BUSTED'
+          : police.state === 'escaped'
+            ? 'ESCAPED'
+            : 'PURSUIT';
+
+    this.policeUnitsEl.textContent =
+      police.activeUnits === 1
+        ? '1 INTERCEPTOR'
+        : police.activeUnits > 1
+          ? `${police.activeUnits} INTERCEPTORS`
+          : police.state === 'escaped'
+            ? `+${police.lastOutcomeBonus.toLocaleString()} PTS`
+            : police.state === 'busted'
+              ? `-${police.lastOutcomePenalty.toLocaleString()} PTS`
+              : 'CLEAR';
+
+    const displayHeat =
+      police.heatLevel > 0 ? police.heatLevel : Math.max(0, police.lastOutcomeHeat);
+    this.policeHeatLabelEl.textContent =
+      displayHeat > 0 ? `HEAT LEVEL ${displayHeat}` : 'HEAT CLEAR';
+    const clampedStars = Math.max(0, Math.min(5, displayHeat));
+    this.policeStarsEl.textContent = '★'.repeat(clampedStars) + '☆'.repeat(5 - clampedStars);
+    this.policeHeatMeterEl.value = Math.round(
+      (police.heatLevel > 0 ? police.heatProgress : 0) * 100
+    );
+
+    const showBusted = police.state === 'pursuit' && police.bustedProgress > 0.01;
+    this.policeBustedRowEl.hidden = !showBusted;
+    if (showBusted) {
+      const pct = Math.min(100, Math.round(police.bustedProgress * 100));
+      this.policeBustedPctEl.textContent = `${pct}%`;
+      this.policeBustedMeterEl.value = pct;
+    }
+
+    const showCooldown = police.state === 'cooldown';
+    this.policeCooldownRowEl.hidden = !showCooldown;
+    if (showCooldown) {
+      const pct = Math.min(100, Math.round(police.cooldownProgress * 100));
+      this.policeCooldownPctEl.textContent = `${pct}%`;
+      this.policeCooldownMeterEl.value = pct;
     }
   }
 }

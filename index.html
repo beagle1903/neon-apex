@@ -27,6 +27,7 @@
           <span id="hud-weather" class="badge weather-clear">CLEAR</span>
           <span id="hud-billboards" class="badge billboard-badge">SMASH 0/18</span>
           <span id="hud-missions" class="badge mission-badge">MISSIONS 0/6 [J]</span>
+          <span id="hud-police-badge" class="badge police-badge">POLICE: ON [P]</span>
           <span id="hud-cam" class="badge">CAM: CHASE</span>
           <span id="hud-audio" class="badge">AUDIO: ON</span>
           <span id="hud-fps" class="badge muted">60 FPS</span>
@@ -68,6 +69,50 @@
             ></progress>
           </div>
         </section>
+
+        <section id="hud-police" class="police-panel" aria-live="polite" hidden>
+          <div class="police-panel-header">
+            <span id="hud-police-state" class="police-state-chip">PURSUIT</span>
+            <span id="hud-police-units" class="police-units-label">1 UNIT</span>
+          </div>
+          <div class="police-heat-row">
+            <span id="hud-police-heat-label" class="police-heat-label">HEAT LEVEL 1</span>
+            <span id="hud-police-stars" class="police-stars" aria-hidden="true">★☆☆☆☆</span>
+          </div>
+          <progress
+            id="hud-police-heat-meter"
+            class="police-progress heat-progress"
+            max="100"
+            value="0"
+            aria-labelledby="hud-police-heat-label"
+          ></progress>
+          <div id="hud-police-busted-row" class="police-subbar-group" hidden>
+            <div class="bar-header">
+              <span id="hud-police-busted-label" class="bar-label busted-label">BUSTED — BREAK FREE!</span>
+              <span id="hud-police-busted-pct" class="police-subbar-pct busted-pct">0%</span>
+            </div>
+            <progress
+              id="hud-police-busted-meter"
+              class="police-progress busted-progress"
+              max="100"
+              value="0"
+              aria-labelledby="hud-police-busted-label"
+            ></progress>
+          </div>
+          <div id="hud-police-cooldown-row" class="police-subbar-group" hidden>
+            <div class="bar-header">
+              <span id="hud-police-cooldown-label" class="bar-label cooldown-label">EVADING — ESCAPE COOLDOWN</span>
+              <span id="hud-police-cooldown-pct" class="police-subbar-pct cooldown-pct">0%</span>
+            </div>
+            <progress
+              id="hud-police-cooldown-meter"
+              class="police-progress cooldown-progress"
+              max="100"
+              value="0"
+              aria-labelledby="hud-police-cooldown-label"
+            ></progress>
+          </div>
+        </section>
       </div>
 
       <div id="hud-controls" class="hud-top-right">
@@ -83,6 +128,7 @@
           <kbd>G</kbd><span>Cycle Weather</span>
           <kbd>J</kbd><span>Missions &amp; Deliveries</span>
           <kbd>X</kbd><span>Cancel / Retry Mission</span>
+          <kbd>P</kbd><span>Toggle Police Chases</span>
           <kbd>R</kbd><span>Reset to Road</span>
           <kbd>M</kbd><span>Mute Audio</span>
           <kbd>ESC / O</kbd><span>Pause &amp; Settings</span>
@@ -90,6 +136,7 @@
       </div>
 
       <div class="hud-center">
+        <div id="hud-pursuit-banner" class="pursuit-banner" role="status" aria-live="polite"></div>
         <div id="hud-drift" class="drift-banner">DRIFT +0</div>
         <div id="hud-toast" class="toast">CITY CIRCUIT STARTED!</div>
       </div>
