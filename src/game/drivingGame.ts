@@ -6,6 +6,7 @@ import { WeatherAtmosphere, WeatherSystem } from '../world/weather';
 import { LandmarksSystem } from '../world/landmarks';
 import { AmbientLifeSystem } from '../world/ambientLife';
 import { DestructibleSystem } from '../world/destructibles';
+import { PoliceSystem } from '../world/policeSystem';
 import { PedestrianSystem } from '../world/pedestrians';
 import { SkyLifeSystem } from '../world/skyDrones';
 import { CITY_CIRCUIT_CHECKPOINTS, CITY_CONFIG, isInCityBounds } from '../world/cityData';
@@ -37,6 +38,7 @@ export class DrivingGame {
   private readonly landmarks: LandmarksSystem;
   private readonly ambientLife: AmbientLifeSystem;
   private readonly destructibles: DestructibleSystem;
+  private readonly police: PoliceSystem;
   private readonly missions: MissionSystem;
   private readonly pedestrians: PedestrianSystem;
   private readonly skyLife: SkyLifeSystem;
@@ -103,6 +105,9 @@ export class DrivingGame {
 
     this.destructibles = new DestructibleSystem();
     this.scene.add(this.destructibles.group);
+
+    this.police = new PoliceSystem();
+    this.scene.add(this.police.group);
 
     this.missions = new MissionSystem();
     this.scene.add(this.missions.group);
@@ -230,6 +235,9 @@ export class DrivingGame {
     const weatherMult = DENSITY_MULTIPLIERS[settings.weatherDensity];
     this.particles.setDensity(weatherMult);
     this.weather.setDensity(weatherMult);
+
+    // 5. Police Chases On/Off toggle
+    this.police.setEnabled(settings.policeEnabled);
   }
 
   update(dt: number): void {
@@ -334,6 +342,13 @@ export class DrivingGame {
       const muted = this.audio.toggleMute();
       this.hud.showToast(muted ? 'AUDIO MUTED' : 'AUDIO ON');
     }
+    if (this.input.wasPressed('KeyP')) {
+      const nextEnabled = !this.settingsStore.get().policeEnabled;
+      this.settingsStore.update({ policeEnabled: nextEnabled });
+      this.hud.showToast(
+        nextEnabled ? 'POLICE CHASES: ON' : 'POLICE CHASES: OFF — HEAT CLEARED'
+      );
+    }
     if (this.input.wasPressed('KeyX')) {
       const cancelled = this.missions.cancelMission();
       if (cancelled) {
@@ -432,6 +447,18 @@ export class DrivingGame {
     if (trafficResult.hornTriggered) {
       this.audio.playCarHorn(trafficResult.hornIsHeavy, trafficResult.hornIntensity);
     }
+    if (trafficImpact > 0.14) {
+      const heatUp = this.police.reportTrafficCrash(
+        trafficImpact,
+        this.carPhysics.speedKmh,
+        this.carPhysics.position.x,
+        this.carPhysics.position.z,
+        this.carPhysics.yaw
+      );
+      if (heatUp !== null) {
+        this.onPoliceHeatEscalated(heatUp);
+      }
+    }
 
     const destructResult = this.destructibles.update(
       dt,
@@ -447,6 +474,17 @@ export class DrivingGame {
       }
       if (hit.kind !== 'cone') {
         this.handleFragileCargoImpact(Math.min(1, hit.impactSpeed / 30), 'prop');
+      }
+      const propHeatUp = this.police.reportPropSmash(
+        hit.kind,
+        hit.impactSpeed,
+        this.carPhysics.speedKmh,
+        this.carPhysics.position.x,
+        this.carPhysics.position.z,
+        this.carPhysics.yaw
+      );
+      if (propHeatUp !== null) {
+        this.onPoliceHeatEscalated(propHeatUp);
       }
       const puffColor =
         hit.kind === 'cone'
@@ -490,18 +528,78 @@ export class DrivingGame {
           ? `ALL ${bb.totalCount}/${bb.totalCount} BILLBOARDS SMASHED! +2500`
           : `BILLBOARD ${bb.smashedCount}/${bb.totalCount}  +500`
       );
+      const bbHeatUp = this.police.reportBillboardSmash(
+        this.carPhysics.speedKmh,
+        this.carPhysics.position.x,
+        this.carPhysics.position.z,
+        this.carPhysics.yaw
+      );
+      if (bbHeatUp !== null) {
+        this.onPoliceHeatEscalated(bbHeatUp);
+      }
     }
 
     this.pedestrians.update(dt, this.elapsed, this.carPhysics.position);
     this.skyLife.update(dt, this.elapsed, this.sky.nightFactor);
 
-    // Pick strongest collision source (building wall, ambient traffic, or solid rural/park prop)
+    // Update Police Heat & Interceptor Pursuit AI
+    const policeResult = this.police.update(
+      dt,
+      this.elapsed,
+      this.carPhysics.position,
+      this.carPhysics.velocity,
+      this.carPhysics.yaw,
+      this.carPhysics.speedKmh,
+      this.sky.nightFactor,
+      !this.carPhysics.isWrecked && !this.carPhysics.isSubmerged
+    );
+    if (policeResult.heatEscalatedTo !== null) {
+      this.onPoliceHeatEscalated(
+        policeResult.heatEscalatedTo,
+        policeResult.redLightViolation ? 'RED LIGHT RUN!' : undefined
+      );
+    } else if (policeResult.redLightViolation) {
+      this.audio.playPoliceDispatch(this.police.getHeatLevel());
+      this.hud.showToast('RED LIGHT VIOLATION! POLICE ALERTED', true);
+    }
+    if (policeResult.stateChangedTo === 'cooldown') {
+      this.hud.showToast('ESCAPING SEARCH ZONE — HOLD OUT FOR COOLDOWN');
+    }
+    if (policeResult.bustedEvent) {
+      const penalty = Math.min(this.carPhysics.totalScore, policeResult.bustedEvent.scorePenalty);
+      this.carPhysics.totalScore -= penalty;
+      this.police.setLastOutcomePenalty(penalty);
+      this.audio.playPoliceBusted();
+      this.hud.flashDamage(0.9);
+      this.wreckResetTimer = 0;
+      this.submergedResetTimer = 0;
+      this.carPhysics.resetToRoad();
+      this.chaseCam.snap(this.camera, this.carPhysics);
+      this.hud.showToast(
+        penalty > 0 ? `BUSTED! -${penalty} PTS — HEAT CLEARED` : 'BUSTED! HEAT CLEARED',
+        true
+      );
+    } else if (policeResult.escapedEvent) {
+      this.carPhysics.totalScore += policeResult.escapedEvent.scoreBonus;
+      this.carPhysics.boost = Math.min(100, this.carPhysics.boost + 40);
+      this.audio.playPoliceEscaped();
+      this.hud.showToast(
+        `ESCAPED HEAT ${policeResult.escapedEvent.heatLevel}!  +${policeResult.escapedEvent.scoreBonus}`
+      );
+    }
+
+    // Pick strongest collision source (building wall, ambient traffic, police cruiser, or solid rural/park prop)
     let bestImpact = events.wallImpact;
     let bestMult = 1.0;
     let bestSource: CargoImpactSource = 'wall';
     if (trafficImpact > bestImpact) {
       bestImpact = trafficImpact;
       bestMult = 1.15;
+      bestSource = 'traffic';
+    }
+    if (policeResult.policeImpact > bestImpact) {
+      bestImpact = policeResult.policeImpact;
+      bestMult = 1.2;
       bestSource = 'traffic';
     }
     if (events.propImpact > bestImpact) {
@@ -602,6 +700,7 @@ export class DrivingGame {
     const rainLightFactor = Math.max(activeWeather.precipIntensity, activeWeather.fogFactor * 0.6);
     this.carMesh.sync(this.carPhysics, carHeadlightFactor, this.elapsed, rainLightFactor);
     this.particles.update(dt);
+    const policeTelemetry = this.police.getTelemetry();
     this.audio.update(
       this.carPhysics.rpm,
       this.carPhysics.speedKmh,
@@ -611,7 +710,9 @@ export class DrivingGame {
         this.carPhysics.surface === 'bridge' ||
         this.carPhysics.surface === 'ramp',
       this.carPhysics.isSubmerged,
-      activeWeather.precipIntensity * (1 - activeWeather.snowFactor)
+      activeWeather.precipIntensity * (1 - activeWeather.snowFactor),
+      policeTelemetry.sirenIntensity,
+      policeTelemetry.sirenUrgency
     );
     this.chaseCam.update(this.camera, this.carPhysics, dt);
 
@@ -639,7 +740,8 @@ export class DrivingGame {
         lapTimeSec: this.lapTimeSec,
         bestLapSec: this.bestLapSec,
       },
-      this.missions.getTelemetry(this.carPhysics.position)
+      this.missions.getTelemetry(this.carPhysics.position),
+      this.police.getTelemetry()
     );
     this.minimap.render(
       this.carPhysics.position.x,
@@ -648,7 +750,8 @@ export class DrivingGame {
       this.nextCheckpointIdx,
       this.ambientLife.getTrafficPoints(),
       this.missions.getMinimapOverlay(),
-      this.elapsed
+      this.elapsed,
+      this.police.getMinimapOverlay()
     );
   }
 
@@ -715,6 +818,7 @@ export class DrivingGame {
   private launchMissionFromMenu(mission: MissionDefinition): void {
     this.wreckResetTimer = 0;
     this.submergedResetTimer = 0;
+    this.police.clearPursuit();
     this.carPhysics.teleportTo(mission.startX, mission.startZ, mission.startYaw);
     this.chunks.initAround(mission.startX, mission.startZ);
     this.chaseCam.snap(this.camera, this.carPhysics);
@@ -770,9 +874,18 @@ export class DrivingGame {
     }
   }
 
+  private onPoliceHeatEscalated(heatLevel: number, prefix?: string): void {
+    this.audio.playPoliceDispatch(heatLevel);
+    const label = prefix
+      ? `${prefix} HEAT LEVEL ${heatLevel}`
+      : `POLICE PURSUIT — HEAT LEVEL ${heatLevel}`;
+    this.hud.showToast(label, true);
+  }
+
   private teleportAndLoad(x: number, z: number, yaw: number, label: string): void {
     this.wreckResetTimer = 0;
     this.submergedResetTimer = 0;
+    this.police.clearPursuit();
     this.carPhysics.teleportTo(x, z, yaw);
     this.chunks.initAround(x, z);
     this.chaseCam.snap(this.camera, this.carPhysics);
