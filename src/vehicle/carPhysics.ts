@@ -19,6 +19,11 @@ export interface CarControls {
   boost: boolean;
 }
 
+export interface WeatherGripInput {
+  wetness: number; // 0..1
+  snowFactor: number; // 0..1
+}
+
 export interface WheelState {
   localOffset: THREE.Vector3;
   worldPos: THREE.Vector3;
@@ -258,7 +263,12 @@ export class CarPhysics {
     return out.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
   }
 
-  update(dt: number, controls: CarControls, propColliders: readonly PropCollider[] = []): CarEvents {
+  update(
+    dt: number,
+    controls: CarControls,
+    propColliders: readonly PropCollider[] = [],
+    weather?: WeatherGripInput
+  ): CarEvents {
     const events: CarEvents = {
       landedImpact: 0,
       wallImpact: 0,
@@ -454,10 +464,17 @@ export class CarPhysics {
     const targetSteer = activeControls.steer * (0.5 * speedFactor + 0.17);
     this.steerAngle += (targetSteer - this.steerAngle) * Math.min(1, dt * 11.5);
 
-    // 6. Traction, acceleration, braking, and drift
+    // 6. Traction, acceleration, braking, and drift (with weather wet/snow grip modifiers)
     const onOffroad = this.surface === 'grass' || this.surface === 'sand' || this.surface === 'rock';
     const inWater = this.surface === 'water';
-    const gripScale = inWater ? 0.45 : onOffroad ? 0.74 : 1.0;
+    const wetness = Math.max(0, Math.min(1, weather?.wetness ?? 0));
+    const snowFactor = Math.max(0, Math.min(1, weather?.snowFactor ?? 0));
+
+    const weatherGripMult = inWater ? 1.0 : Math.max(0.56, 1 - wetness * 0.28 - snowFactor * 0.36);
+    const weatherBrakeMult = inWater ? 1.0 : Math.max(0.54, 1 - wetness * 0.32 - snowFactor * 0.42);
+    const weatherAccelMult = inWater ? 1.0 : Math.max(0.76, 1 - wetness * 0.12 - snowFactor * 0.2);
+    const weatherSlipBoost = inWater ? 0 : Math.min(1, wetness * 0.55 + snowFactor * 0.85);
+    const gripScale = (inWater ? 0.45 : onOffroad ? 0.74 : 1.0) * weatherGripMult;
 
     this.isBraking =
       (activeControls.throttle < -0.1 && vForward > 2) ||
@@ -473,20 +490,20 @@ export class CarPhysics {
       // Subtle engine performance loss above 75% damage
       const healthFactor = this.damage > 75 ? 0.88 : 1.0;
       const maxSpeed = (this.isBoosting ? 68 : inWater ? 14 : onOffroad ? 38 : 50) * healthFactor;
-      const accel = (this.isBoosting ? 48 : 29) * healthFactor;
+      const accel = (this.isBoosting ? 48 : 29) * healthFactor * weatherAccelMult;
 
       if (activeControls.throttle > 0.05) {
         if (vForward < -1) {
-          vForward += 46 * dt;
+          vForward += 46 * weatherBrakeMult * dt;
         } else {
           const powerCurve = Math.max(0.2, 1 - Math.max(0, vForward) / (maxSpeed * 1.15));
           vForward += activeControls.throttle * accel * powerCurve * dt;
         }
       } else if (activeControls.throttle < -0.05) {
         if (vForward > 1) {
-          vForward -= 44 * dt;
+          vForward -= 44 * weatherBrakeMult * dt;
         } else {
-          vForward += activeControls.throttle * 17 * dt;
+          vForward += activeControls.throttle * 17 * weatherAccelMult * dt;
           if (vForward < -17) vForward = -17;
         }
       } else {
@@ -494,7 +511,7 @@ export class CarPhysics {
       }
 
       if (activeControls.handbrake) {
-        vForward *= Math.exp(-1.55 * dt);
+        vForward *= Math.exp(-1.55 * weatherBrakeMult * dt);
       }
 
       const drag = inWater ? 0.08 : onOffroad ? 0.01 : 0.005;
@@ -504,12 +521,18 @@ export class CarPhysics {
       const steerEffectiveness = Math.min(1, speedAbs / 5.2);
       const driftYawBoost = activeControls.handbrake ? 1.55 : 1.0;
       const targetYawRate = this.steerAngle * 4.35 * steerEffectiveness * dirSign * driftYawBoost;
-      this.yawRate += (targetYawRate - this.yawRate) * Math.min(1, dt * 10);
+      // Keep yaw response progressive on wet/snowy roads to prevent highway spin-outs
+      const yawResponse = 10 * (0.72 + 0.28 * weatherGripMult);
+      this.yawRate += (targetYawRate - this.yawRate) * Math.min(1, dt * yawResponse);
       this.yaw += this.yawRate * dt;
 
       const lateralGrip = (activeControls.handbrake ? 1.65 : 8.5) * gripScale;
       if (activeControls.handbrake && Math.abs(activeControls.steer) > 0.1 && speedAbs > 10) {
-        vLateral += -activeControls.steer * 9.5 * dt;
+        vLateral += -activeControls.steer * (9.5 + weatherSlipBoost * 2.4) * dt;
+      } else if (weatherSlipBoost > 0.05 && Math.abs(activeControls.steer) > 0.15 && speedAbs > 14) {
+        // Livelier rear-end slip on wet/snowy curves while remaining stable at highway speeds
+        const speedNorm = Math.min(1, (speedAbs - 12) / 22);
+        vLateral += -activeControls.steer * 2.8 * weatherSlipBoost * speedNorm * dt;
       }
       vLateral *= Math.exp(-lateralGrip * dt);
 
@@ -570,8 +593,9 @@ export class CarPhysics {
     this.wheelSpin += (this.forwardSpeed / 0.36) * dt;
 
     const slip = Math.abs(this.lateralSpeed);
-    this.isDrifting = groundedCount >= 2 && slip > 4.2 && this.speedKmh > 32 && !inWater;
-    this.driftIntensity = this.isDrifting ? Math.min(1, (slip - 3.5) / 11) : 0;
+    const driftThreshold = 4.2 - weatherSlipBoost * 0.75;
+    this.isDrifting = groundedCount >= 2 && slip > driftThreshold && this.speedKmh > 32 && !inWater;
+    this.driftIntensity = this.isDrifting ? Math.min(1, (slip - (driftThreshold - 0.7)) / 11) : 0;
 
     if (this.isDrifting) {
       this.currentDriftScore += slip * dt * 18;

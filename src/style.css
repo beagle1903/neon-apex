@@ -124,6 +124,31 @@ canvas#game {
   color: #94a3b8;
 }
 
+.badge.weather-clear {
+  color: #fde68a;
+  border-color: rgba(250, 204, 21, 0.28);
+}
+
+.badge.weather-fog {
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.35);
+}
+
+.badge.weather-rain {
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.38);
+}
+
+.badge.weather-storm {
+  color: #c4b5fd;
+  border-color: rgba(167, 139, 250, 0.45);
+}
+
+.badge.weather-snow {
+  color: #f0f9ff;
+  border-color: rgba(224, 242, 254, 0.45);
+}
+
 .hud-top-right {
   position: absolute;
   top: 16px;

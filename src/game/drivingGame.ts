@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Input } from '../engine/input';
 import { ChunkManager } from '../world/chunkManager';
 import { SkySystem } from '../world/sky';
+import { WeatherAtmosphere, WeatherSystem } from '../world/weather';
 import { LandmarksSystem } from '../world/landmarks';
 import { AmbientLifeSystem } from '../world/ambientLife';
 import { PedestrianSystem } from '../world/pedestrians';
@@ -23,6 +24,7 @@ export class DrivingGame {
   private readonly camera: THREE.PerspectiveCamera;
 
   private readonly sky: SkySystem;
+  private readonly weather: WeatherSystem;
   private readonly chunks: ChunkManager;
   private readonly landmarks: LandmarksSystem;
   private readonly ambientLife: AmbientLifeSystem;
@@ -45,6 +47,7 @@ export class DrivingGame {
 
   private elapsed = 0;
   private particleTimer = 0;
+  private sprayTimer = 0;
   private skidTimer = 0;
   private smokeTimer = 0;
   private bubbleTimer = 0;
@@ -76,6 +79,8 @@ export class DrivingGame {
     this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.25, 1900);
 
     this.sky = new SkySystem(this.scene, this.renderer);
+    this.weather = new WeatherSystem();
+    this.scene.add(this.weather.group);
     this.chunks = new ChunkManager();
     this.scene.add(this.chunks.group);
 
@@ -176,7 +181,9 @@ export class DrivingGame {
     // 4. Ambient traffic, pedestrian & particle density scaling
     this.ambientLife.setDensity(DENSITY_MULTIPLIERS[settings.trafficDensity]);
     this.pedestrians.setDensity(DENSITY_MULTIPLIERS[settings.pedestrianDensity]);
-    this.particles.setDensity(DENSITY_MULTIPLIERS[settings.weatherDensity]);
+    const weatherMult = DENSITY_MULTIPLIERS[settings.weatherDensity];
+    this.particles.setDensity(weatherMult);
+    this.weather.setDensity(weatherMult);
   }
 
   update(dt: number): void {
@@ -203,17 +210,22 @@ export class DrivingGame {
     }
 
     // Fast-travel to iconic locations (1-4)
+    let teleportedThisFrame = false;
     if (this.input.wasPressed('Digit1')) {
       this.teleportAndLoad(0, 18, 0, 'NEO METRO CITY CIRCUIT');
       this.nextCheckpointIdx = 0;
       this.lapRunning = false;
       this.lapTimeSec = 0;
+      teleportedThisFrame = true;
     } else if (this.input.wasPressed('Digit2')) {
       this.teleportAndLoad(0, -492, 0, 'GOLDEN BAY SUSPENSION BRIDGE');
+      teleportedThisFrame = true;
     } else if (this.input.wasPressed('Digit3')) {
       this.teleportAndLoad(0, -965, 0, 'ALPINE MOUNTAIN HIGHWAY');
+      teleportedThisFrame = true;
     } else if (this.input.wasPressed('Digit4')) {
       this.teleportAndLoad(-560, -160, Math.PI / 2, 'RED-ROCK CANYON');
+      teleportedThisFrame = true;
     }
 
     // Handle automatic reset countdown after hitting 100% damage
@@ -252,6 +264,12 @@ export class DrivingGame {
       this.sky.cyclePreset();
       this.hud.showToast(`TIME: ${this.sky.getTimeLabel()}`);
     }
+    let weatherCycledThisFrame = false;
+    if (this.input.wasPressed('KeyG')) {
+      this.weather.cycleWeather();
+      this.hud.showToast(`WEATHER: ${this.weather.getToastLabel()}`);
+      weatherCycledThisFrame = true;
+    }
     if (this.input.wasPressed('KeyV')) {
       const paintName = this.carMesh.cyclePaint();
       this.hud.showToast(`PAINT: ${paintName}`);
@@ -280,7 +298,16 @@ export class DrivingGame {
       this.carPhysics.position.x,
       this.carPhysics.position.z
     );
-    const events = this.carPhysics.update(dt, { throttle, steer, handbrake, boost }, nearbyProps);
+    const currentWeather = this.weather.getAtmosphere();
+    const events = this.carPhysics.update(
+      dt,
+      { throttle, steer, handbrake, boost },
+      nearbyProps,
+      {
+        wetness: currentWeather.wetness,
+        snowFactor: currentWeather.snowFactor,
+      }
+    );
 
     // Water submersion splash, audio & roadside recovery countdown
     if (events.submergedTriggered) {
@@ -372,7 +399,25 @@ export class DrivingGame {
       this.hud.showToast('BOOST GATE  +250');
     }
 
-    this.emitVehicleVfx(dt);
+    const weatherEvents = this.weather.update(
+      dt,
+      this.carPhysics.position,
+      this.carPhysics.velocity,
+      this.sky.nightFactor
+    );
+    if (weatherEvents.thunderIntensity > 0) {
+      this.audio.playThunder(weatherEvents.thunderIntensity);
+    }
+    if (
+      weatherEvents.effectiveStateChanged &&
+      !teleportedThisFrame &&
+      !weatherCycledThisFrame
+    ) {
+      this.hud.showToast(`WEATHER: ${this.weather.getToastLabel()}`);
+    }
+    const activeWeather = this.weather.getAtmosphere();
+
+    this.emitVehicleVfx(dt, activeWeather);
 
     // Update world, landmarks, sky, car mesh, particles, audio, and camera
     this.chunks.update(
@@ -382,8 +427,16 @@ export class DrivingGame {
       this.sky.nightFactor
     );
     this.landmarks.update(dt, this.elapsed, this.nextCheckpointIdx, this.sky.nightFactor);
-    this.sky.update(dt, this.carPhysics.position);
-    this.carMesh.sync(this.carPhysics, this.sky.nightFactor, this.elapsed);
+    this.sky.update(dt, this.carPhysics.position, activeWeather);
+    const carHeadlightFactor = Math.min(
+      1,
+      Math.max(
+        this.sky.nightFactor,
+        activeWeather.overcastFactor * 0.55 + activeWeather.fogFactor * 0.25
+      )
+    );
+    const rainLightFactor = Math.max(activeWeather.precipIntensity, activeWeather.fogFactor * 0.6);
+    this.carMesh.sync(this.carPhysics, carHeadlightFactor, this.elapsed, rainLightFactor);
     this.particles.update(dt);
     this.audio.update(
       this.carPhysics.rpm,
@@ -393,7 +446,8 @@ export class DrivingGame {
       this.carPhysics.surface === 'road' ||
         this.carPhysics.surface === 'bridge' ||
         this.carPhysics.surface === 'ramp',
-      this.carPhysics.isSubmerged
+      this.carPhysics.isSubmerged,
+      activeWeather.precipIntensity * (1 - activeWeather.snowFactor)
     );
     this.chaseCam.update(this.camera, this.carPhysics, dt);
 
@@ -408,6 +462,8 @@ export class DrivingGame {
       this.carPhysics,
       fps,
       this.sky.getTimeLabel(),
+      this.weather.getState(),
+      this.weather.getBadgeLabel(),
       this.chaseCam.mode,
       this.audio.muted,
       {
@@ -551,8 +607,9 @@ export class DrivingGame {
     return 'COASTAL HIGHLANDS';
   }
 
-  private emitVehicleVfx(dt: number): void {
+  private emitVehicleVfx(dt: number, weather: WeatherAtmosphere): void {
     this.particleTimer += dt;
+    this.sprayTimer += dt;
     this.skidTimer += dt;
     this.smokeTimer += dt;
     this.bubbleTimer += dt;
@@ -617,6 +674,41 @@ export class DrivingGame {
       this.carPhysics.surface === 'grass' ||
       this.carPhysics.surface === 'sand' ||
       this.carPhysics.surface === 'shoulder';
+
+    // Wet-road water spray / Alpine snow rooster tails behind grounded tires at speed
+    const isSnowSpray = weather.snowFactor > 0.35;
+    const sprayStrength = isSnowSpray ? weather.snowFactor : weather.wetness;
+    const onSpraySurface =
+      this.carPhysics.surface === 'road' ||
+      this.carPhysics.surface === 'bridge' ||
+      this.carPhysics.surface === 'ramp' ||
+      this.carPhysics.surface === 'shoulder' ||
+      (isSnowSpray && onOffroad);
+    if (
+      onSpraySurface &&
+      sprayStrength > 0.18 &&
+      this.carPhysics.speedKmh > 26 &&
+      this.sprayTimer >= 0.04 / vfxScale
+    ) {
+      this.sprayTimer = 0;
+      const fwd = this.carPhysics.getForward();
+      const speedNorm = Math.min(1, (this.carPhysics.speedKmh - 24) / 140);
+      const sprayIntensity = sprayStrength * (0.35 + speedNorm * 0.65);
+      const backSpeed = Math.min(10, this.carPhysics.speedKmh * 0.055);
+      for (const w of [rearL, rearR]) {
+        if (!w.grounded) continue;
+        this.particles.spawnTireSpray(
+          w.worldPos.x - fwd.x * 0.35,
+          w.worldPos.y - 0.22,
+          w.worldPos.z - fwd.z * 0.35,
+          -fwd.x * backSpeed,
+          0.35 + speedNorm * 0.85,
+          -fwd.z * backSpeed,
+          sprayIntensity,
+          isSnowSpray
+        );
+      }
+    }
 
     if (this.particleTimer >= 0.032 / vfxScale) {
       this.particleTimer = 0;

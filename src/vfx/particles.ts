@@ -191,6 +191,39 @@ export class ParticleSystem {
     );
   }
 
+  spawnTireSpray(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    intensity: number,
+    isSnow = false
+  ): void {
+    const clamped = Math.max(0.2, Math.min(1, intensity));
+    const color = isSnow
+      ? Math.random() < 0.5
+        ? 0xf8fafc
+        : 0xe2e8f0
+      : Math.random() < 0.5
+        ? 0xdbeafe
+        : 0xbae6fd;
+
+    this.spawnPuff(
+      x + (Math.random() - 0.5) * 0.28,
+      y + 0.08,
+      z + (Math.random() - 0.5) * 0.28,
+      vx + (Math.random() - 0.5) * 1.4,
+      vy + 0.7 + Math.random() * (1.2 + clamped * 1.4),
+      vz + (Math.random() - 0.5) * 1.4,
+      color,
+      0.2 + clamped * 0.14,
+      0.85 + clamped * 0.75,
+      0.34 + clamped * 0.22
+    );
+  }
+
   spawnPropDebris(x: number, y: number, z: number, kind: 'tree' | 'rock' | 'cactus', intensity: number): void {
     const count = Math.max(2, Math.round(Math.min(12, 4 + Math.round(intensity * 8)) * this.density));
     const palette =
