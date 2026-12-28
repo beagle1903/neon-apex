@@ -374,7 +374,7 @@ export class EngineAudio {
   }
 
   playGateChime(): void {
-    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.paused) return;
     const now = this.ctx.currentTime;
     const freqs = [523.25, 659.25, 783.99];
     freqs.forEach((f, idx) => {
@@ -390,6 +390,179 @@ export class EngineAudio {
       gain.connect(this.masterGain);
       osc.start(t0);
       osc.stop(t0 + 0.3);
+    });
+  }
+
+  playCarHorn(isHeavy = false, intensity = 0.8): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+    const clamped = Math.max(0.35, Math.min(1, intensity));
+    const jitter = (Math.random() - 0.5) * 14;
+    const f1 = (isHeavy ? 242 : 412) + jitter;
+    const f2 = f1 * (isHeavy ? 1.25 : 1.26); // Classic dual-tone major third horn
+
+    const triggerBlast = (t0: number, dur: number, vol: number) => {
+      if (!this.ctx || !this.masterGain) return;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = isHeavy ? 620 : 1120;
+      filter.Q.value = 1.6;
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(vol, t0 + 0.02);
+      gain.gain.setValueAtTime(vol * 0.92, t0 + dur - 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+
+      const osc1 = this.ctx.createOscillator();
+      const osc2 = this.ctx.createOscillator();
+      osc1.type = 'sawtooth';
+      osc2.type = 'sawtooth';
+      osc1.frequency.setValueAtTime(f1, t0);
+      osc2.frequency.setValueAtTime(f2, t0);
+
+      osc1.connect(filter);
+      osc2.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+
+      osc1.start(t0);
+      osc2.start(t0);
+      osc1.stop(t0 + dur + 0.02);
+      osc2.stop(t0 + dur + 0.02);
+    };
+
+    const vol = (isHeavy ? 0.24 : 0.2) * clamped;
+    if (clamped > 0.78) {
+      // Snappy angry double-honk on close cut-off
+      triggerBlast(now, 0.14, vol);
+      triggerBlast(now + 0.19, 0.26, vol);
+    } else {
+      triggerBlast(now, 0.28, vol);
+    }
+  }
+
+  playPropSmash(kind: 'cone' | 'bench' | 'bollard' | 'hydrant', impactSpeed = 18): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+    const intensity = Math.max(0.3, Math.min(1, impactSpeed / 32));
+
+    const len = Math.floor(this.ctx.sampleRate * 0.14);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.28));
+    }
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value =
+      kind === 'cone' ? 920 : kind === 'bench' ? 460 : kind === 'hydrant' ? 760 : 1240;
+    filter.Q.value = kind === 'hydrant' || kind === 'bollard' ? 3.2 : 1.4;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.18 + intensity * 0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(now);
+
+    // Metallic clank for hydrant / bollard or hollow pop for cone/bench
+    const osc = this.ctx.createOscillator();
+    const oGain = this.ctx.createGain();
+    osc.type = kind === 'hydrant' || kind === 'bollard' ? 'triangle' : 'sine';
+    const startF = kind === 'cone' ? 210 : kind === 'bench' ? 145 : kind === 'hydrant' ? 540 : 420;
+    osc.frequency.setValueAtTime(startF, now);
+    osc.frequency.exponentialRampToValueAtTime(startF * 0.42, now + 0.12);
+    oGain.gain.setValueAtTime(0.18 * intensity, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    osc.connect(oGain);
+    oGain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.14);
+  }
+
+  playHydrantGeyser(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+    const duration = 1.9;
+    const len = Math.floor(this.ctx.sampleRate * duration);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const t = i / len;
+      const env = Math.min(1, t / 0.06) * Math.exp(-t * 1.4);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1450, now);
+    filter.frequency.exponentialRampToValueAtTime(2200, now + 0.35);
+    filter.frequency.exponentialRampToValueAtTime(980, now + duration);
+    filter.Q.value = 0.85;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.28, now + 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(now);
+  }
+
+  playBillboardSmash(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+
+    // Shattering glass/panel burst
+    const len = Math.floor(this.ctx.sampleRate * 0.34);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.25));
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.value = 1400;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.36, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(now);
+
+    // Celebratory neon arpeggio chime
+    const freqs = [587.33, 783.99, 1046.5, 1318.51];
+    freqs.forEach((f, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      const cGain = this.ctx.createGain();
+      osc.type = 'triangle';
+      const t0 = now + idx * 0.048;
+      osc.frequency.setValueAtTime(f, t0);
+      cGain.gain.setValueAtTime(0.18, t0);
+      cGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.32);
+      osc.connect(cGain);
+      cGain.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.34);
     });
   }
 }

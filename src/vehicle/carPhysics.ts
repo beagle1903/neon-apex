@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import {
   SurfaceType,
+  getCanyonRoadCenterZ,
+  getCanyonRoadYaw,
   getRoadCenterX,
   getRoadYaw,
+  isOnCanyonHighwayCorridor,
   sampleSurface,
 } from '../world/worldData';
 import {
@@ -235,7 +238,15 @@ export class CarPhysics {
       return;
     }
 
-    // 4. Wilderness highways -> nearest dry highway centerline, with fallback to bay candidates
+    // 4. Wilderness highways -> nearest dry highway centerline (Canyon E-W or Alpine/South N-S)
+    if (isOnCanyonHighwayCorridor(x, z)) {
+      const cz = getCanyonRoadCenterZ(x);
+      if (isDry(x, cz)) {
+        this.teleportTo(x, cz, getCanyonRoadYaw(x, -1));
+        return;
+      }
+    }
+
     const rx = getRoadCenterX(z);
     if (isDry(rx, z)) {
       this.teleportTo(rx, z, getRoadYaw(z));

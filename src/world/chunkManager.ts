@@ -10,6 +10,7 @@ import {
   getRoadCenterX,
   getRoadSignedDistance,
   getTerrainHeight,
+  isOnCanyonHighwayCorridor,
 } from './worldData';
 import {
   BuildingBox,
@@ -21,6 +22,7 @@ import {
 } from './cityData';
 import { FacadeMaterialSet, createBuildingFacadeMaterials } from './windowTexture';
 import { createBillboardMaterials, createHelipadMaterial } from './billboardTextures';
+import { SignalColor, getPhaseSignals } from './trafficLights';
 
 export type PropKind = 'tree' | 'rock' | 'cactus';
 
@@ -72,8 +74,14 @@ export class ChunkManager {
   private readonly lampBulbMat: THREE.MeshStandardMaterial;
   private readonly trafficArmGeo: THREE.BoxGeometry;
   private readonly trafficBoxGeo: THREE.BoxGeometry;
-  private readonly trafficLightGreenMat: THREE.MeshBasicMaterial;
-  private readonly trafficLightRedMat: THREE.MeshBasicMaterial;
+  private readonly trafficLensGeo: THREE.BoxGeometry;
+  private readonly signalLensMats: Record<
+    0 | 1,
+    {
+      ns: Record<SignalColor, THREE.MeshBasicMaterial>;
+      ew: Record<SignalColor, THREE.MeshBasicMaterial>;
+    }
+  >;
   private readonly planterGeo: THREE.BoxGeometry;
   private readonly planterMat: THREE.MeshStandardMaterial;
   private readonly bushGeo: THREE.DodecahedronGeometry;
@@ -165,9 +173,17 @@ export class ChunkManager {
     });
 
     this.trafficArmGeo = new THREE.BoxGeometry(5.6, 0.2, 0.2);
-    this.trafficBoxGeo = new THREE.BoxGeometry(0.55, 1.35, 0.42);
-    this.trafficLightGreenMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
-    this.trafficLightRedMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    this.trafficBoxGeo = new THREE.BoxGeometry(0.58, 1.55, 0.44);
+    this.trafficLensGeo = new THREE.BoxGeometry(0.28, 0.28, 0.5);
+    const makeTriplet = () => ({
+      red: new THREE.MeshBasicMaterial({ color: 0x3b1111 }),
+      yellow: new THREE.MeshBasicMaterial({ color: 0x3a2e0d }),
+      green: new THREE.MeshBasicMaterial({ color: 0x0e2f1c }),
+    });
+    this.signalLensMats = {
+      0: { ns: makeTriplet(), ew: makeTriplet() },
+      1: { ns: makeTriplet(), ew: makeTriplet() },
+    };
 
     this.planterGeo = new THREE.BoxGeometry(2.1, 0.55, 2.1);
     this.planterGeo.translate(0, 0.275, 0);
@@ -351,10 +367,20 @@ export class ChunkManager {
       bm.emissiveIntensity = bbGlow;
     }
 
-    // Animate intersection traffic lights (alternating NS/EW cycle every 7s)
-    const phase = Math.floor(time / 7) % 2 === 0;
-    this.trafficLightGreenMat.color.setHex(phase ? 0x22c55e : 0xef4444);
-    this.trafficLightRedMat.color.setHex(phase ? 0xef4444 : 0x22c55e);
+    // Synchronize 3-lens intersection traffic lights (Green -> Yellow -> Red) across both parity groups
+    const syncTriplet = (
+      mats: Record<SignalColor, THREE.MeshBasicMaterial>,
+      active: SignalColor
+    ) => {
+      mats.red.color.setHex(active === 'red' ? 0xff2e38 : 0x331214);
+      mats.yellow.color.setHex(active === 'yellow' ? 0xfacc15 : 0x33290c);
+      mats.green.color.setHex(active === 'green' ? 0x22c55e : 0x0f2b1a);
+    };
+    for (const parity of [0, 1] as const) {
+      const sig = getPhaseSignals(time, parity);
+      syncTriplet(this.signalLensMats[parity].ns, sig.ns);
+      syncTriplet(this.signalLensMats[parity].ew, sig.ew);
+    }
 
     this.gateMatActive.emissiveIntensity = 1.15 + Math.sin(time * 4) * 0.35;
     this.beaconMat.color.setHex(Math.sin(time * 3.4) > 0.2 ? 0xff2a2a : 0x550808);
@@ -461,7 +487,8 @@ export class ChunkManager {
         const roadDist = Math.abs(getRoadSignedDistance(wx, wz));
         const biome = getBiomeValue(wx, wz);
         if (roadDist <= WORLD_CONFIG.ROAD_HALF_WIDTH) {
-          const dash = Math.sin(wz * 0.42) > 0.15;
+          const dashCoord = isOnCanyonHighwayCorridor(wx, wz) ? wx : wz;
+          const dash = Math.sin(dashCoord * 0.42) > 0.15;
           if (roadDist < 0.5 && dash) {
             color.setHex(0xfacc15);
           } else if (roadDist > WORLD_CONFIG.ROAD_HALF_WIDTH - 0.7) {
@@ -795,22 +822,58 @@ export class ChunkManager {
     }
     group.add(planters, pTrunks, pBushes);
 
-    // Cantilevered Intersection Traffic Lights at the NW corner of the block
+    // Dual-axis Cantilevered 3-Lens Intersection Traffic Signals at the NW corner of the block
+    const parity = (((cx + cz) & 1) as 0 | 1);
     const tlX = originX + halfRoad + 1.4;
     const tlZ = originZ + halfRoad + 1.4;
     const tlPole = new THREE.Mesh(this.lampPoleGeo, this.lampPoleMat);
     tlPole.position.set(tlX, ly, tlZ);
-    tlPole.scale.y = 1.05;
-    const tlArm = new THREE.Mesh(this.trafficArmGeo, this.lampPoleMat);
-    tlArm.position.set(tlX - 2.8, ly + 6.4, tlZ);
-    const tlBox = new THREE.Mesh(this.trafficBoxGeo, this.crownMat);
-    tlBox.position.set(tlX - 4.4, ly + 5.75, tlZ);
-    const tlLens = new THREE.Mesh(
-      new THREE.SphereGeometry(0.22, 6, 6),
-      (cx + cz) % 2 === 0 ? this.trafficLightGreenMat : this.trafficLightRedMat
+    tlPole.scale.y = 1.06;
+
+    // North-South signal arm overhanging the N-S avenue (visible to Z-axis traffic)
+    const nsArm = new THREE.Mesh(this.trafficArmGeo, this.lampPoleMat);
+    nsArm.position.set(tlX - 2.8, ly + 6.45, tlZ);
+    const nsBox = new THREE.Mesh(this.trafficBoxGeo, this.crownMat);
+    nsBox.position.set(tlX - 4.4, ly + 5.75, tlZ);
+    const nsMats = this.signalLensMats[parity].ns;
+    const nsRed = new THREE.Mesh(this.trafficLensGeo, nsMats.red);
+    nsRed.position.set(tlX - 4.4, ly + 6.18, tlZ);
+    const nsYellow = new THREE.Mesh(this.trafficLensGeo, nsMats.yellow);
+    nsYellow.position.set(tlX - 4.4, ly + 5.75, tlZ);
+    const nsGreen = new THREE.Mesh(this.trafficLensGeo, nsMats.green);
+    nsGreen.position.set(tlX - 4.4, ly + 5.32, tlZ);
+
+    // East-West signal arm overhanging the E-W avenue (visible to X-axis traffic)
+    const ewArm = new THREE.Mesh(this.trafficArmGeo, this.lampPoleMat);
+    ewArm.position.set(tlX, ly + 6.45, tlZ - 2.8);
+    ewArm.rotation.y = Math.PI / 2;
+    const ewBox = new THREE.Mesh(this.trafficBoxGeo, this.crownMat);
+    ewBox.position.set(tlX, ly + 5.75, tlZ - 4.4);
+    ewBox.rotation.y = Math.PI / 2;
+    const ewMats = this.signalLensMats[parity].ew;
+    const ewRed = new THREE.Mesh(this.trafficLensGeo, ewMats.red);
+    ewRed.position.set(tlX, ly + 6.18, tlZ - 4.4);
+    ewRed.rotation.y = Math.PI / 2;
+    const ewYellow = new THREE.Mesh(this.trafficLensGeo, ewMats.yellow);
+    ewYellow.position.set(tlX, ly + 5.75, tlZ - 4.4);
+    ewYellow.rotation.y = Math.PI / 2;
+    const ewGreen = new THREE.Mesh(this.trafficLensGeo, ewMats.green);
+    ewGreen.position.set(tlX, ly + 5.32, tlZ - 4.4);
+    ewGreen.rotation.y = Math.PI / 2;
+
+    group.add(
+      tlPole,
+      nsArm,
+      nsBox,
+      nsRed,
+      nsYellow,
+      nsGreen,
+      ewArm,
+      ewBox,
+      ewRed,
+      ewYellow,
+      ewGreen
     );
-    tlLens.position.set(tlX - 4.4, ly + 5.6, tlZ + 0.24);
-    group.add(tlPole, tlArm, tlBox, tlLens);
 
     // Central Park lush multi-tier pine & autumn-gold groves
     if (isCentralParkBlock(cx, cz)) {

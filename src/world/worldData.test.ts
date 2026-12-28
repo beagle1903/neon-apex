@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CITY_CONFIG } from './cityData';
-import { POND_WATER_Y, sampleSurface } from './worldData';
+import { POND_WATER_Y, getCanyonRoadCenterZ, sampleSurface } from './worldData';
 
 describe('worldData.sampleSurface', () => {
   it('classifies downtown start avenue as dry road', () => {
@@ -29,5 +29,17 @@ describe('worldData.sampleSurface', () => {
     expect(sample.surface).toBe('water');
     expect(sample.waterSurfaceY).toBe(POND_WATER_Y);
     expect(sample.height).toBeLessThan(POND_WATER_Y - 1);
+  });
+
+  it('classifies the entire Red-Rock Canyon highway corridor as dry road above WATER_Y', () => {
+    for (let x = -1350; x <= -485; x += 5) {
+      const cz = getCanyonRoadCenterZ(x);
+      for (const laneOff of [-3.5, 0, 3.5]) {
+        const sample = sampleSurface(x, cz + laneOff);
+        expect(sample.surface).toBe('road');
+        expect(sample.waterSurfaceY).toBeNull();
+        expect(sample.height).toBeGreaterThan(CITY_CONFIG.WATER_Y + 0.5);
+      }
+    }
   });
 });
