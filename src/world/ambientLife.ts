@@ -1,7 +1,17 @@
 import * as THREE from 'three';
 import { CITY_CONFIG, getBridgeHeight } from './cityData';
+import {
+  getCanyonRoadCenterZ,
+  getCanyonRoadSlopeZ,
+  getCanyonRoadYaw,
+  getRoadCenterX,
+  getRoadYaw,
+  sampleSurface,
+} from './worldData';
+import { TRAFFIC_LIGHT_CONFIG, getIntersectionSignal } from './trafficLights';
 
 type VehicleKind = 'sedan' | 'taxi' | 'coupe' | 'van' | 'bus';
+export type TrafficRoute = 'city' | 'alpine_bridge' | 'south_highway' | 'canyon_highway';
 
 export interface TrafficPoint {
   x: number;
@@ -9,7 +19,27 @@ export interface TrafficPoint {
   isBus: boolean;
 }
 
+export interface TrafficUpdateResult {
+  bumpImpact: number;
+  hornTriggered: boolean;
+  hornIsHeavy: boolean;
+  hornIntensity: number;
+}
+
+export interface TrafficCarDebug {
+  route: TrafficRoute;
+  kind: VehicleKind;
+  x: number;
+  y: number;
+  z: number;
+  axis: 'x' | 'z';
+  dir: 1 | -1;
+  currentSpeed: number;
+  braking: boolean;
+}
+
 interface TrafficCar {
+  route: TrafficRoute;
   kind: VehicleKind;
   x: number;
   y: number;
@@ -19,6 +49,8 @@ interface TrafficCar {
   axis: 'x' | 'z';
   dir: 1 | -1;
   laneCoord: number;
+  laneOffset: number;
+  progress: number;
   cruiseSpeed: number;
   currentSpeed: number;
   halfLength: number;
@@ -34,6 +66,7 @@ interface TrafficCar {
   minBound: number;
   maxBound: number;
   braking: boolean;
+  hornCooldown: number;
 }
 
 interface Sailboat {
@@ -60,10 +93,12 @@ export class AmbientLifeSystem {
   private readonly trafficPoints: TrafficPoint[] = [];
   private readonly activeTrafficPoints: TrafficPoint[] = [];
   private activeTrafficCount = 0;
+  private globalHornCooldown = 0;
+
   private readonly boats: Sailboat[] = [];
   private readonly clouds: Cloud[] = [];
 
-  // Ultra-fast InstancedMeshes for ALL traffic vehicles (~6 draw calls total!)
+  // Ultra-fast InstancedMeshes for ALL city + highway traffic vehicles (~6 draw calls total!)
   private readonly bodyMesh: THREE.InstancedMesh;
   private readonly cabinMesh: THREE.InstancedMesh;
   private readonly wheelMesh: THREE.InstancedMesh;
@@ -184,6 +219,25 @@ export class AmbientLifeSystem {
     return this.activeTrafficPoints;
   }
 
+  getActiveTrafficSnapshot(): TrafficCarDebug[] {
+    const out: TrafficCarDebug[] = [];
+    for (let i = 0; i < this.activeTrafficCount; i++) {
+      const c = this.traffic[i];
+      out.push({
+        route: c.route,
+        kind: c.kind,
+        x: c.x,
+        y: c.y,
+        z: c.z,
+        axis: c.axis,
+        dir: c.dir,
+        currentSpeed: c.currentSpeed,
+        braking: c.braking,
+      });
+    }
+    return out;
+  }
+
   private syncActiveTrafficPoints(): void {
     this.activeTrafficPoints.length = 0;
     for (let i = 0; i < this.activeTrafficCount; i++) {
@@ -191,84 +245,94 @@ export class AmbientLifeSystem {
     }
   }
 
+  private createVehicleRecord(
+    idx: number,
+    route: TrafficRoute,
+    axis: 'x' | 'z',
+    dir: 1 | -1,
+    x: number,
+    z: number,
+    laneCoord: number,
+    laneOffset: number,
+    progress: number,
+    minBound: number,
+    maxBound: number
+  ): TrafficCar {
+    const m = idx % 11;
+    const kind: VehicleKind =
+      m === 0 || m === 5
+        ? route === 'city'
+          ? 'taxi'
+          : 'coupe'
+        : m === 2
+          ? 'bus'
+          : m === 4 || m === 9
+            ? 'van'
+            : m === 7
+              ? 'coupe'
+              : 'sedan';
+
+    const dims =
+      kind === 'bus'
+        ? { bw: 2.35, bh: 2.35, bl: 8.4, by: 1.55, cw: 2.4, ch: 0.9, cl: 7.4, cy: 1.95, hl: 4.35, sign: true }
+        : kind === 'van'
+          ? { bw: 2.05, bh: 1.6, bl: 5.0, by: 1.15, cw: 1.92, ch: 0.65, cl: 1.8, cy: 1.48, hl: 2.6, sign: false }
+          : kind === 'coupe'
+            ? { bw: 1.88, bh: 0.54, bl: 4.2, by: 0.54, cw: 1.52, ch: 0.44, cl: 1.75, cy: 0.96, hl: 2.15, sign: false }
+            : { bw: 1.88, bh: 0.64, bl: 4.05, by: 0.56, cw: 1.54, ch: 0.54, cl: 2.05, cy: 1.08, hl: 2.1, sign: kind === 'taxi' };
+
+    const highwayBoost = route === 'city' ? 0 : 6.5;
+    const baseSpd =
+      (kind === 'bus' ? 11.5 : kind === 'coupe' ? 19.5 : 15 + (idx % 4) * 1.8) + highwayBoost;
+
+    const car: TrafficCar = {
+      route,
+      kind,
+      x,
+      y: CITY_CONFIG.GROUND_Y,
+      z,
+      pitch: 0,
+      yaw: 0,
+      axis,
+      dir,
+      laneCoord,
+      laneOffset,
+      progress,
+      cruiseSpeed: baseSpd,
+      currentSpeed: baseSpd,
+      halfLength: dims.hl,
+      bodyW: dims.bw,
+      bodyH: dims.bh,
+      bodyL: dims.bl,
+      bodyY: dims.by,
+      cabinW: dims.cw,
+      cabinH: dims.ch,
+      cabinL: dims.cl,
+      cabinY: dims.cy,
+      hasRoofSign: dims.sign,
+      minBound,
+      maxBound,
+      braking: false,
+      hornCooldown: 0,
+    };
+
+    this.syncVehiclePose(car);
+    return car;
+  }
+
   private buildTrafficData(): void {
-    const pickKind = (n: number): VehicleKind => {
-      const m = n % 11;
-      if (m === 0 || m === 5) return 'taxi';
-      if (m === 2) return 'bus';
-      if (m === 4 || m === 9) return 'van';
-      if (m === 7) return 'coupe';
-      return 'sedan';
-    };
-
-    const addVehicle = (
-      idx: number,
-      x: number,
-      z: number,
-      axis: 'x' | 'z',
-      dir: 1 | -1,
-      laneCoord: number,
-      minBound: number,
-      maxBound: number
-    ) => {
-      const kind = pickKind(idx);
-      const yaw =
-        axis === 'z'
-          ? dir === -1
-            ? 0
-            : Math.PI
-          : dir === 1
-            ? -Math.PI / 2
-            : Math.PI / 2;
-
-      const dims =
-        kind === 'bus'
-          ? { bw: 2.35, bh: 2.35, bl: 8.4, by: 1.55, cw: 2.4, ch: 0.9, cl: 7.4, cy: 1.95, hl: 4.35, sign: true }
-          : kind === 'van'
-            ? { bw: 2.05, bh: 1.6, bl: 5.0, by: 1.15, cw: 1.92, ch: 0.65, cl: 1.8, cy: 1.48, hl: 2.6, sign: false }
-            : kind === 'coupe'
-              ? { bw: 1.88, bh: 0.54, bl: 4.2, by: 0.54, cw: 1.52, ch: 0.44, cl: 1.75, cy: 0.96, hl: 2.15, sign: false }
-              : { bw: 1.88, bh: 0.64, bl: 4.05, by: 0.56, cw: 1.54, ch: 0.54, cl: 2.05, cy: 1.08, hl: 2.1, sign: kind === 'taxi' };
-
-      const baseSpd = kind === 'bus' ? 11.5 : kind === 'coupe' ? 19.5 : 15 + (idx % 4) * 1.8;
-
-      this.traffic.push({
-        kind,
-        x,
-        y: CITY_CONFIG.GROUND_Y,
-        z,
-        pitch: 0,
-        yaw,
-        axis,
-        dir,
-        laneCoord,
-        cruiseSpeed: baseSpd,
-        currentSpeed: baseSpd,
-        halfLength: dims.hl,
-        bodyW: dims.bw,
-        bodyH: dims.bh,
-        bodyL: dims.bl,
-        bodyY: dims.by,
-        cabinW: dims.cw,
-        cabinH: dims.ch,
-        cabinL: dims.cl,
-        cabinY: dims.cy,
-        hasRoofSign: dims.sign,
-        minBound,
-        maxBound,
-        braking: false,
-      });
-      this.trafficPoints.push({ x, z, isBus: kind === 'bus' });
-    };
-
-    const avenues = [-320, -240, -160, -80, 0, 80, 160, 240, 320];
+    const cityCars: TrafficCar[] = [];
+    const alpineCars: TrafficCar[] = [];
+    const canyonCars: TrafficCar[] = [];
+    const southCars: TrafficCar[] = [];
     let idx = 0;
 
-    // Dense North-South traffic (extra busy on Central Avenue x=0 & Bridge!)
+    // 1. Neo Metro City Grid Traffic (North-South avenues)
+    const avenues = [-320, -240, -160, -80, 0, 80, 160, 240, 320];
     for (const aveX of avenues) {
-      const carsPerDir = aveX === 0 ? 6 : Math.abs(aveX) <= 160 ? 3 : 2;
+      const carsPerDir = aveX === 0 ? 4 : Math.abs(aveX) <= 160 ? 3 : 2;
       for (const dir of [-1, 1] as const) {
-        const minZ = aveX === 0 ? -920 : -450;
+        const minZ = -450;
         const maxZ = 370;
         const span = maxZ - minZ;
 
@@ -279,12 +343,14 @@ export class AmbientLifeSystem {
           const z = minZ + ((k + 0.16 + ((idx * 31) % 45) / 100) / carsPerDir) * span;
 
           if (aveX === 0 && Math.abs(z - 18) < 34) continue;
-          addVehicle(idx++, x, z, 'z', dir, x, minZ, maxZ);
+          cityCars.push(
+            this.createVehicleRecord(idx++, 'city', 'z', dir, x, z, x, laneOffset, z, minZ, maxZ)
+          );
         }
       }
     }
 
-    // East-West cross avenue traffic
+    // 2. Neo Metro City Grid Traffic (East-West cross avenues)
     const crossStreets = [-400, -320, -240, -160, -80, 0, 80, 160, 240];
     for (const stZ of crossStreets) {
       const carsPerDir = Math.abs(stZ + 80) <= 160 ? 2 : 1;
@@ -299,10 +365,180 @@ export class AmbientLifeSystem {
           const z = stZ + laneOffset;
           const x = minX + ((k + 0.22 + ((idx * 47) % 45) / 100) / carsPerDir) * span;
           if (stZ === 0 && Math.abs(x) < 42) continue;
-          addVehicle(idx++, x, z, 'x', dir, z, minX, maxX);
+          cityCars.push(
+            this.createVehicleRecord(idx++, 'city', 'x', dir, x, z, z, laneOffset, x, minX, maxX)
+          );
         }
       }
     }
+
+    // 3. Golden Bay Suspension Bridge & Alpine Mountain Highway two-way traffic
+    {
+      const minZ = -1520;
+      const maxZ = -470;
+      const span = maxZ - minZ;
+      for (const dir of [-1, 1] as const) {
+        const countPerDir = 7;
+        const laneOffset = dir === -1 ? 3.5 : -3.5;
+        for (let k = 0; k < countPerDir; k++) {
+          const z = minZ + ((k + 0.14) / countPerDir) * span;
+          // Keep Bridge (2) & Alps (3) fast-travel landing pads clear at startup
+          if (Math.abs(z - -492) < 28 || Math.abs(z - -965) < 28) continue;
+          alpineCars.push(
+            this.createVehicleRecord(
+              idx++,
+              'alpine_bridge',
+              'z',
+              dir,
+              0,
+              z,
+              laneOffset,
+              laneOffset,
+              z,
+              minZ,
+              maxZ
+            )
+          );
+        }
+      }
+    }
+
+    // 4. Red-Rock Canyon Highway two-way traffic (west of Neo Metro along z ~ -160)
+    {
+      const minX = -1240;
+      const maxX = -495;
+      const span = maxX - minX;
+      for (const dir of [-1, 1] as const) {
+        const countPerDir = 5;
+        const laneOffset = dir === 1 ? 3.5 : -3.5;
+        for (let k = 0; k < countPerDir; k++) {
+          const x = minX + ((k + 0.18) / countPerDir) * span;
+          if (Math.abs(x - -560) < 34) continue;
+          canyonCars.push(
+            this.createVehicleRecord(
+              idx++,
+              'canyon_highway',
+              'x',
+              dir,
+              x,
+              -160,
+              laneOffset,
+              laneOffset,
+              x,
+              minX,
+              maxX
+            )
+          );
+        }
+      }
+    }
+
+    // 5. Southern Coastal Highway two-way traffic
+    {
+      const minZ = 415;
+      const maxZ = 1040;
+      const span = maxZ - minZ;
+      for (const dir of [-1, 1] as const) {
+        const countPerDir = 3;
+        const laneOffset = dir === -1 ? 3.5 : -3.5;
+        for (let k = 0; k < countPerDir; k++) {
+          const z = minZ + ((k + 0.2) / countPerDir) * span;
+          southCars.push(
+            this.createVehicleRecord(
+              idx++,
+              'south_highway',
+              'z',
+              dir,
+              0,
+              z,
+              laneOffset,
+              laneOffset,
+              z,
+              minZ,
+              maxZ
+            )
+          );
+        }
+      }
+    }
+
+    // Round-robin highway cars across all outer biomes so every density preset keeps traffic everywhere
+    const highwayCars: TrafficCar[] = [];
+    const maxH = Math.max(alpineCars.length, canyonCars.length, southCars.length);
+    for (let i = 0; i < maxH; i++) {
+      if (i < alpineCars.length) highwayCars.push(alpineCars[i]);
+      if (i < canyonCars.length) highwayCars.push(canyonCars[i]);
+      if (i < southCars.length) highwayCars.push(southCars[i]);
+    }
+
+    // Interleave highway and city traffic so Low/Normal density presets retain traffic in ALL biomes
+    let ci = 0;
+    let hi = 0;
+    while (ci < cityCars.length || hi < highwayCars.length) {
+      for (let s = 0; s < 2 && ci < cityCars.length; s++) {
+        const c = cityCars[ci++];
+        this.traffic.push(c);
+        this.trafficPoints.push({ x: c.x, z: c.z, isBus: c.kind === 'bus' });
+      }
+      if (hi < highwayCars.length) {
+        const h = highwayCars[hi++];
+        this.traffic.push(h);
+        this.trafficPoints.push({ x: h.x, z: h.z, isBus: h.kind === 'bus' });
+      }
+    }
+  }
+
+  private syncVehiclePose(car: TrafficCar): void {
+    if (car.route === 'city') {
+      car.yaw =
+        car.axis === 'z'
+          ? car.dir === -1
+            ? 0
+            : Math.PI
+          : car.dir === 1
+            ? -Math.PI / 2
+            : Math.PI / 2;
+      const bridgeY = getBridgeHeight(car.x, car.z);
+      car.y = bridgeY !== null ? bridgeY : CITY_CONFIG.GROUND_Y;
+      car.pitch = 0;
+      return;
+    }
+
+    if (car.route === 'alpine_bridge' || car.route === 'south_highway') {
+      const z = car.progress;
+      const centerX = getRoadCenterX(z);
+      const roadYaw = getRoadYaw(z);
+      car.x = centerX + Math.cos(roadYaw) * car.laneOffset;
+      car.z = z - Math.sin(roadYaw) * car.laneOffset;
+      car.yaw = car.dir === -1 ? roadYaw : roadYaw + Math.PI;
+
+      const curY = sampleSurface(car.x, car.z).height;
+      const fwdX = -Math.sin(car.yaw);
+      const fwdZ = -Math.cos(car.yaw);
+      const aheadY = sampleSurface(car.x + fwdX * 3.0, car.z + fwdZ * 3.0).height;
+      car.y = curY;
+      car.pitch = Math.max(-0.35, Math.min(0.35, Math.atan2(aheadY - curY, 3.0)));
+      return;
+    }
+
+    // Canyon Highway (East-West winding road)
+    const x = car.progress;
+    const centerZ = getCanyonRoadCenterZ(x);
+    const slopeZ = getCanyonRoadSlopeZ(x);
+    const invLen = 1 / Math.hypot(1, slopeZ);
+    // Right-hand normal for +X travel points toward +Z
+    const normX = -slopeZ * invLen;
+    const normZ = invLen;
+    car.x = x + normX * car.laneOffset;
+    car.z = centerZ + normZ * car.laneOffset;
+    car.yaw = getCanyonRoadYaw(x, car.dir);
+
+    const curY = sampleSurface(car.x, car.z).height;
+    const fwdX = -Math.sin(car.yaw);
+    const fwdZ = -Math.cos(car.yaw);
+    const aheadY = sampleSurface(car.x + fwdX * 3.0, car.z + fwdZ * 3.0).height;
+    car.y = curY;
+    car.pitch = Math.max(-0.35, Math.min(0.35, Math.atan2(aheadY - curY, 3.0)));
   }
 
   private spawnSailboats(): void {
@@ -403,46 +639,128 @@ export class AmbientLifeSystem {
     time: number,
     playerPos: THREE.Vector3,
     playerVel: THREE.Vector3
-  ): number {
+  ): TrafficUpdateResult {
     let bumpImpact = 0;
+    let hornTriggered = false;
+    let hornIsHeavy = false;
+    let hornIntensity = 0;
     let tailColorDirty = false;
+
+    this.globalHornCooldown = Math.max(0, this.globalHornCooldown - dt);
+    const playerSpeed = Math.hypot(playerVel.x, playerVel.z);
     const activeCount = this.activeTrafficCount;
+    const pitch = CITY_CONFIG.BLOCK_PITCH;
+    const stopOffset = TRAFFIC_LIGHT_CONFIG.STOP_LINE_OFFSET;
 
     for (let i = 0; i < activeCount; i++) {
       const car = this.traffic[i];
-
-      let targetSpeed = car.cruiseSpeed;
-      const toPlayerX = playerPos.x - car.x;
-      const toPlayerZ = playerPos.z - car.z;
-      if (car.axis === 'z') {
-        const ahead = toPlayerZ * car.dir;
-        if (Math.abs(toPlayerX) < 3.0 && ahead > 0 && ahead < car.halfLength + 13) {
-          targetSpeed = 0;
-        }
-      } else {
-        const ahead = toPlayerX * car.dir;
-        if (Math.abs(toPlayerZ) < 3.0 && ahead > 0 && ahead < car.halfLength + 13) {
-          targetSpeed = 0;
-        }
+      if (car.hornCooldown > 0) {
+        car.hornCooldown = Math.max(0, car.hornCooldown - dt);
       }
 
-      if (targetSpeed > 0) {
-        for (let j = 0; j < activeCount; j++) {
-          if (i === j) continue;
-          const other = this.traffic[j];
-          if (other.axis !== car.axis || other.dir !== car.dir) continue;
-          if (Math.abs(other.laneCoord - car.laneCoord) > 2.2) continue;
-          const gap =
-            car.axis === 'z' ? (other.z - car.z) * car.dir : (other.x - car.x) * car.dir;
-          const safeDist = car.halfLength + other.halfLength + 7.5;
-          if (gap > 0 && gap < safeDist) {
-            targetSpeed = Math.min(targetSpeed, other.currentSpeed * 0.85);
-            break;
+      let targetSpeed = car.cruiseSpeed;
+
+      // 1. Traffic light red/yellow stopping before crosswalks (city grid only)
+      if (car.route === 'city') {
+        const pos = car.axis === 'z' ? car.z : car.x;
+        const front = pos + car.dir * car.halfLength;
+        const nextInter =
+          car.dir === 1
+            ? Math.ceil((front + stopOffset - 0.5) / pitch) * pitch
+            : Math.floor((front - stopOffset + 0.5) / pitch) * pitch;
+
+        const inGrid =
+          car.axis === 'z'
+            ? nextInter >= CITY_CONFIG.MIN_Z && nextInter <= CITY_CONFIG.MAX_Z
+            : nextInter >= CITY_CONFIG.MIN_X && nextInter <= CITY_CONFIG.MAX_X;
+
+        if (inGrid) {
+          const distToStop = (nextInter - car.dir * stopOffset - front) * car.dir;
+          // Cars already past the stop line (distToStop < -0.6) clear the intersection normally
+          if (distToStop >= -0.6 && distToStop < 32) {
+            const ix =
+              car.axis === 'z' ? Math.round(car.laneCoord / pitch) : Math.round(nextInter / pitch);
+            const iz =
+              car.axis === 'z' ? Math.round(nextInter / pitch) : Math.round(car.laneCoord / pitch);
+            const sig = getIntersectionSignal(ix, iz, car.axis, time);
+            if (sig === 'red' || (sig === 'yellow' && distToStop > 4.8)) {
+              const stopSpeed = distToStop <= 1.1 ? 0 : Math.max(0, (distToStop - 0.9) * 0.92);
+              targetSpeed = Math.min(targetSpeed, stopSpeed);
+            }
           }
         }
       }
 
-      const isBraking = targetSpeed < car.currentSpeed - 1.5;
+      // 2. Player obstacle avoidance + horn triggers (cut-off & high-speed near-miss)
+      const dx = playerPos.x - car.x;
+      const dz = playerPos.z - car.z;
+      const dy = Math.abs(playerPos.y - (car.y + 0.8));
+      const fwdX = -Math.sin(car.yaw);
+      const fwdZ = -Math.cos(car.yaw);
+      const rightX = Math.cos(car.yaw);
+      const rightZ = -Math.sin(car.yaw);
+      const ahead = dx * fwdX + dz * fwdZ;
+      const lateral = Math.abs(dx * rightX + dz * rightZ);
+      const dist2 = dx * dx + dz * dz;
+      const minDist = car.kind === 'bus' ? 4.4 : 3.2;
+
+      if (dy < 3.2 && lateral < 3.2 && ahead > 0 && ahead < car.halfLength + 14) {
+        targetSpeed = 0;
+        if (car.currentSpeed > 3.0 && car.hornCooldown <= 0 && this.globalHornCooldown <= 0) {
+          hornTriggered = true;
+          hornIsHeavy = car.kind === 'bus' || car.kind === 'van';
+          hornIntensity = Math.min(1, 0.72 + car.currentSpeed / 30);
+          car.hornCooldown = 4.5;
+          this.globalHornCooldown = 0.75;
+        }
+      } else if (
+        dy < 3.2 &&
+        playerSpeed > 19 &&
+        dist2 >= minDist * minDist &&
+        dist2 < (car.kind === 'bus' ? 7.0 * 7.0 : 5.8 * 5.8) &&
+        car.hornCooldown <= 0 &&
+        this.globalHornCooldown <= 0
+      ) {
+        hornTriggered = true;
+        hornIsHeavy = car.kind === 'bus' || car.kind === 'van';
+        hornIntensity = Math.min(1, 0.55 + playerSpeed / 55);
+        car.hornCooldown = 4.5;
+        this.globalHornCooldown = 0.75;
+      }
+
+      // 3. Same-lane vehicle spacing & clean queueing behind stopped cars
+      if (targetSpeed > 0) {
+        for (let j = 0; j < activeCount; j++) {
+          if (i === j) continue;
+          const other = this.traffic[j];
+          if (other.route !== car.route || other.axis !== car.axis || other.dir !== car.dir) continue;
+          if (Math.abs(other.laneCoord - car.laneCoord) > 2.2) continue;
+
+          const gap =
+            car.route === 'city'
+              ? car.axis === 'z'
+                ? (other.z - car.z) * car.dir
+                : (other.x - car.x) * car.dir
+              : (other.progress - car.progress) * car.dir;
+
+          const minGap = car.halfLength + other.halfLength + 4.5;
+          if (gap > 0 && gap < minGap + 12) {
+            if (gap <= minGap) {
+              targetSpeed = 0;
+              break;
+            }
+            const blend = (gap - minGap) / 12;
+            const followSpeed = Math.min(
+              car.cruiseSpeed,
+              other.currentSpeed * (0.45 + 0.55 * blend) + blend * 2.5
+            );
+            targetSpeed = Math.min(targetSpeed, followSpeed);
+          }
+        }
+      }
+
+      // 4. Smooth acceleration/braking & dynamic brake-light color
+      const isBraking = targetSpeed < car.currentSpeed - 1.2 || (targetSpeed < 0.2 && car.currentSpeed < 0.5);
       if (isBraking !== car.braking) {
         car.braking = isBraking;
         const c = isBraking ? this.brakeRed : this.idleRed;
@@ -451,40 +769,45 @@ export class AmbientLifeSystem {
         tailColorDirty = true;
       }
 
-      car.currentSpeed += (targetSpeed - car.currentSpeed) * Math.min(1, dt * (isBraking ? 6.5 : 2.5));
-
-      if (car.axis === 'z') {
-        car.z += car.dir * car.currentSpeed * dt;
-        if (car.z > car.maxBound) car.z = car.minBound;
-        if (car.z < car.minBound) car.z = car.maxBound;
-      } else {
-        car.x += car.dir * car.currentSpeed * dt;
-        if (car.x > car.maxBound) car.x = car.minBound;
-        if (car.x < car.minBound) car.x = car.maxBound;
+      const accelRate = targetSpeed < car.currentSpeed ? 7.5 : 2.8;
+      car.currentSpeed += (targetSpeed - car.currentSpeed) * Math.min(1, dt * accelRate);
+      if (targetSpeed === 0 && car.currentSpeed < 0.15) {
+        car.currentSpeed = 0;
       }
+
+      // 5. Advance along city avenue or curved highway spline
+      if (car.route === 'city') {
+        if (car.axis === 'z') {
+          car.z += car.dir * car.currentSpeed * dt;
+          if (car.z > car.maxBound) car.z = car.minBound;
+          if (car.z < car.minBound) car.z = car.maxBound;
+          car.progress = car.z;
+        } else {
+          car.x += car.dir * car.currentSpeed * dt;
+          if (car.x > car.maxBound) car.x = car.minBound;
+          if (car.x < car.minBound) car.x = car.maxBound;
+          car.progress = car.x;
+        }
+      } else {
+        car.progress += car.dir * car.currentSpeed * dt;
+        if (car.progress > car.maxBound) car.progress = car.minBound;
+        if (car.progress < car.minBound) car.progress = car.maxBound;
+      }
+
+      this.syncVehiclePose(car);
 
       this.trafficPoints[i].x = car.x;
       this.trafficPoints[i].z = car.z;
 
-      const bridgeY = getBridgeHeight(car.x, car.z);
-      car.y = bridgeY !== null ? bridgeY : CITY_CONFIG.GROUND_Y;
-      if (bridgeY !== null && car.axis === 'z') {
-        const aheadY = getBridgeHeight(car.x, car.z + car.dir * 2) ?? bridgeY;
-        car.pitch = Math.atan2(aheadY - bridgeY, 2) * (car.dir === -1 ? 1 : -1);
-      } else {
-        car.pitch = 0;
-      }
-
-      // Collision with player car
-      const dx = playerPos.x - car.x;
-      const dz = playerPos.z - car.z;
-      const dy = Math.abs(playerPos.y - (car.y + 0.8));
-      const minDist = car.kind === 'bus' ? 4.4 : 3.2;
-      const dist2 = dx * dx + dz * dz;
-      if (dy < 2.6 && dist2 < minDist * minDist && dist2 > 0.001) {
-        const dist = Math.sqrt(dist2);
-        const nx = dx / dist;
-        const nz = dz / dist;
+      // 6. Solid collision with player car (works identically for city & highway traffic)
+      const cdx = playerPos.x - car.x;
+      const cdz = playerPos.z - car.z;
+      const cdy = Math.abs(playerPos.y - (car.y + 0.8));
+      const cdist2 = cdx * cdx + cdz * cdz;
+      if (cdy < 2.6 && cdist2 < minDist * minDist && cdist2 > 0.001) {
+        const dist = Math.sqrt(cdist2);
+        const nx = cdx / dist;
+        const nz = cdz / dist;
         const push = minDist - dist;
         playerPos.x += nx * push;
         playerPos.z += nz * push;
@@ -511,7 +834,7 @@ export class AmbientLifeSystem {
       this.tailMesh.instanceColor.needsUpdate = true;
     }
 
-    // 2. Sailboats gliding across the Coastal Bay
+    // Sailboats gliding across the Coastal Bay
     for (const b of this.boats) {
       b.x += b.dir * b.speed * dt;
       if (b.x > 760) b.x = -760;
@@ -520,14 +843,19 @@ export class AmbientLifeSystem {
       b.mesh.rotation.z = Math.sin(time * 1.5 + b.phase) * 0.04;
     }
 
-    // 3. Sky clouds drifting gently
+    // Sky clouds drifting gently
     for (const c of this.clouds) {
       c.x += c.speed * dt;
       if (c.x > 1050) c.x = -1050;
       c.mesh.position.x = c.x;
     }
 
-    return bumpImpact;
+    return {
+      bumpImpact,
+      hornTriggered,
+      hornIsHeavy,
+      hornIntensity,
+    };
   }
 
   private syncAllTrafficTransforms(): void {

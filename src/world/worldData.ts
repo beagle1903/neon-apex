@@ -81,11 +81,54 @@ export function getRoadYaw(z: number): number {
   return Math.atan2(-dxdz, 1);
 }
 
+// Scenic Red-Rock Canyon highway extending west from Neo Metro's z=-160 avenue
+export function getCanyonRoadCenterZ(x: number): number {
+  if (x >= CITY_CONFIG.MIN_X) {
+    return -160;
+  }
+  const offset = CITY_CONFIG.MIN_X - x;
+  const rampIn = smoothstep(0, 140, offset);
+  const wave = Math.sin(offset * 0.0055) * 78 + Math.sin(offset * 0.013) * 24;
+  return -160 + wave * rampIn;
+}
+
+export function getCanyonRoadSlopeZ(x: number): number {
+  const eps = 1.0;
+  return (getCanyonRoadCenterZ(x + eps) - getCanyonRoadCenterZ(x - eps)) / (2 * eps);
+}
+
+export function getCanyonRoadYaw(x: number, dir: 1 | -1): number {
+  const dzdx = getCanyonRoadSlopeZ(x);
+  // Forward vector in CarMesh/TrafficCar convention is (-sin(yaw), -cos(yaw))
+  const fx = dir;
+  const fz = dir * dzdx;
+  return Math.atan2(-fx, -fz);
+}
+
+export function isOnCanyonHighwayCorridor(x: number, z: number): boolean {
+  return x < CITY_CONFIG.MIN_X && z > -460 && z < 340;
+}
+
+export function getCanyonRoadSignedDistance(x: number, z: number): number {
+  const cz = getCanyonRoadCenterZ(x);
+  const dzdx = getCanyonRoadSlopeZ(x);
+  const invLen = 1 / Math.hypot(1, dzdx);
+  return (z - cz) * invLen;
+}
+
 export function getRoadSignedDistance(x: number, z: number): number {
   const cx = getRoadCenterX(z);
   const dxdz = getRoadSlopeX(z);
   const invLen = 1 / Math.hypot(1, dxdz);
-  return (x - cx) * invLen;
+  const nsDist = (x - cx) * invLen;
+
+  if (isOnCanyonHighwayCorridor(x, z)) {
+    const canyonDist = getCanyonRoadSignedDistance(x, z);
+    if (Math.abs(canyonDist) < Math.abs(nsDist)) {
+      return canyonDist;
+    }
+  }
+  return nsDist;
 }
 
 export function getBiomeValue(x: number, z: number): number {
@@ -126,6 +169,17 @@ function getRoadBaseHeight(z: number): number {
   return CITY_CONFIG.GROUND_Y * (1 - blend) + rolling * blend;
 }
 
+function getCanyonRoadBaseHeight(x: number): number {
+  if (x >= CITY_CONFIG.MIN_X - 20) {
+    return CITY_CONFIG.GROUND_Y;
+  }
+  const cz = getCanyonRoadCenterZ(x);
+  const distFromFlat = CITY_CONFIG.MIN_X - x;
+  const blend = smoothstep(20, 160, distFromFlat);
+  const rolling = fbm2D(x * 0.0024, cz * 0.0024, 3, 4242) * 16 + 7;
+  return CITY_CONFIG.GROUND_Y * (1 - blend) + rolling * blend;
+}
+
 export function getTerrainHeight(x: number, z: number): number {
   const cityMask = getCityBlendMask(x, z);
   const bayMask = getBayDepthMask(x, z);
@@ -157,7 +211,8 @@ export function getTerrainHeight(x: number, z: number): number {
 
   // Wilderness terrain (Alpine peaks to the North, Red-Rock mesas to the West, Emerald hills South/East)
   const roadDist = Math.abs(getRoadSignedDistance(x, z));
-  const roadY = getRoadBaseHeight(z);
+  const useCanyonRoad = isOnCanyonHighwayCorridor(x, z) && Math.abs(getCanyonRoadSignedDistance(x, z)) <= roadDist + 0.01;
+  const roadY = useCanyonRoad ? getCanyonRoadBaseHeight(x) : getRoadBaseHeight(z);
   const biome = getBiomeValue(x, z);
 
   const hillAmp = z < -920 ? 52 : x < -480 ? 38 : 26;

@@ -21,6 +21,8 @@ export class SettingsMenu {
   private readonly weatherButtons: HTMLButtonElement[];
   private readonly policeToggle: HTMLInputElement;
   private readonly policeStatusEl: HTMLElement;
+  private readonly billboardCountEl: HTMLElement;
+  private readonly resetBillboardsBtn: HTMLButtonElement;
   private readonly resetBtn: HTMLButtonElement;
   private readonly resumeBtn: HTMLButtonElement;
   private readonly closeBtn: HTMLButtonElement;
@@ -29,7 +31,8 @@ export class SettingsMenu {
 
   constructor(
     private readonly store: SettingsStore,
-    private readonly onOpenChange: (open: boolean) => void
+    private readonly onOpenChange: (open: boolean) => void,
+    private readonly onResetBillboards?: () => void
   ) {
     this.dialog = document.getElementById('settings-dialog') as HTMLDialogElement;
     this.fpsEl = document.getElementById('settings-fps')!;
@@ -57,6 +60,10 @@ export class SettingsMenu {
     );
     this.policeToggle = document.getElementById('settings-police-toggle') as HTMLInputElement;
     this.policeStatusEl = document.getElementById('settings-police-status')!;
+    this.billboardCountEl = document.getElementById('settings-billboard-count')!;
+    this.resetBillboardsBtn = document.getElementById(
+      'settings-reset-billboards'
+    ) as HTMLButtonElement;
     this.resetBtn = document.getElementById('settings-reset') as HTMLButtonElement;
     this.resumeBtn = document.getElementById('settings-resume') as HTMLButtonElement;
     this.closeBtn = document.getElementById('settings-close') as HTMLButtonElement;
@@ -94,6 +101,10 @@ export class SettingsMenu {
   updateFps(fps: number): void {
     if (!this.isOpenState) return;
     this.fpsEl.textContent = `${fps} FPS`;
+  }
+
+  updateBillboardProgress(smashed: number, total: number): void {
+    this.billboardCountEl.textContent = `${smashed}/${total}`;
   }
 
   private bindEvents(): void {
@@ -171,6 +182,10 @@ export class SettingsMenu {
 
     this.policeToggle.addEventListener('change', () => {
       this.store.update({ policeEnabled: this.policeToggle.checked });
+    });
+
+    this.resetBillboardsBtn.addEventListener('click', () => {
+      this.onResetBillboards?.();
     });
   }
 

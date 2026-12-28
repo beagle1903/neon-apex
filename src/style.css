@@ -149,6 +149,11 @@ canvas#game {
   border-color: rgba(224, 242, 254, 0.45);
 }
 
+.badge.billboard-badge {
+  color: #f472b6;
+  border-color: rgba(244, 114, 182, 0.35);
+}
+
 .hud-top-right {
   position: absolute;
   top: 16px;
@@ -523,6 +528,34 @@ kbd {
   font-size: 13px;
   font-weight: 600;
   color: #e2e8f0;
+}
+
+.setting-sub {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #f472b6;
+  font-variant-numeric: tabular-nums;
+}
+
+.btn-inline {
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 5px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.btn-inline:hover {
+  background: rgba(244, 114, 182, 0.22);
+  border-color: rgba(244, 114, 182, 0.45);
+  color: #ffffff;
 }
 
 .segmented-row {

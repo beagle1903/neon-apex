@@ -1,4 +1,5 @@
 import { CITY_CIRCUIT_CHECKPOINTS, CITY_CONFIG } from '../world/cityData';
+import { getCanyonRoadCenterZ, getRoadCenterX } from '../world/worldData';
 import { TrafficPoint } from '../world/ambientLife';
 
 export class Minimap {
@@ -85,6 +86,27 @@ export class Minimap {
     ctx.beginPath();
     ctx.moveTo(CITY_CONFIG.BRIDGE_X, CITY_CONFIG.BRIDGE_START_Z);
     ctx.lineTo(CITY_CONFIG.BRIDGE_X, CITY_CONFIG.BRIDGE_END_Z);
+    ctx.stroke();
+
+    // 5.5 Wilderness Highways (Alpine North, Southern Coastal & Red-Rock Canyon West)
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 15;
+    ctx.beginPath();
+    for (let z = CITY_CONFIG.BRIDGE_END_Z; z >= -1600; z -= 40) {
+      const rx = getRoadCenterX(z);
+      if (z === CITY_CONFIG.BRIDGE_END_Z) ctx.moveTo(rx, z);
+      else ctx.lineTo(rx, z);
+    }
+    for (let z = CITY_CONFIG.MAX_Z; z <= 1120; z += 40) {
+      const rx = getRoadCenterX(z);
+      if (z === CITY_CONFIG.MAX_Z) ctx.moveTo(rx, z);
+      else ctx.lineTo(rx, z);
+    }
+    for (let x = CITY_CONFIG.MIN_X; x >= -1320; x -= 40) {
+      const cz = getCanyonRoadCenterZ(x);
+      if (x === CITY_CONFIG.MIN_X) ctx.moveTo(x, cz);
+      else ctx.lineTo(x, cz);
+    }
     ctx.stroke();
 
     // 6. City Circuit Track loop

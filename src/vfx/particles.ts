@@ -224,6 +224,54 @@ export class ParticleSystem {
     );
   }
 
+  spawnHydrantGeyser(x: number, y: number, z: number, strength = 1): void {
+    const clamped = Math.max(0.1, Math.min(1, strength));
+    const count = Math.max(1, Math.round((2 + clamped * 2) * this.density));
+    for (let i = 0; i < count; i++) {
+      const spread = 0.65 + (1 - clamped) * 0.4;
+      const isFoam = i % 2 === 0;
+      this.spawnPuff(
+        x + (Math.random() - 0.5) * 0.22,
+        y + 0.15,
+        z + (Math.random() - 0.5) * 0.22,
+        (Math.random() - 0.5) * spread * 2.2,
+        7.5 + clamped * (5.5 + Math.random() * 3.0),
+        (Math.random() - 0.5) * spread * 2.2,
+        isFoam ? 0xf0f9ff : 0x7dd3fc,
+        0.24 + clamped * 0.12,
+        1.15 + clamped * 0.55,
+        0.55 + clamped * 0.3
+      );
+    }
+  }
+
+  spawnBillboardShatter(
+    x: number,
+    y: number,
+    z: number,
+    accentHex: number,
+    carVx: number,
+    carVz: number
+  ): void {
+    const count = Math.max(8, Math.round(22 * this.density));
+    const palette = [accentHex, 0xf8fafc, 0xfacc15, 0x38bdf8];
+    for (let i = 0; i < count; i++) {
+      const color = palette[i % palette.length];
+      this.spawnPuff(
+        x + (Math.random() - 0.5) * 4.5,
+        y + (Math.random() - 0.5) * 2.4,
+        z + (Math.random() - 0.5) * 1.6,
+        carVx * 0.45 + (Math.random() - 0.5) * 11,
+        2.5 + Math.random() * 6.5,
+        carVz * 0.45 + (Math.random() - 0.5) * 11,
+        color,
+        0.38,
+        0.85,
+        0.65 + Math.random() * 0.45
+      );
+    }
+  }
+
   spawnPropDebris(x: number, y: number, z: number, kind: 'tree' | 'rock' | 'cactus', intensity: number): void {
     const count = Math.max(2, Math.round(Math.min(12, 4 + Math.round(intensity * 8)) * this.density));
     const palette =

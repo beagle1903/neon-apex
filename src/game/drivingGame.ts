@@ -5,6 +5,7 @@ import { SkySystem } from '../world/sky';
 import { WeatherAtmosphere, WeatherSystem } from '../world/weather';
 import { LandmarksSystem } from '../world/landmarks';
 import { AmbientLifeSystem } from '../world/ambientLife';
+import { DestructibleSystem } from '../world/destructibles';
 import { PedestrianSystem } from '../world/pedestrians';
 import { SkyLifeSystem } from '../world/skyDrones';
 import { CITY_CIRCUIT_CHECKPOINTS, CITY_CONFIG, isInCityBounds } from '../world/cityData';
@@ -28,6 +29,7 @@ export class DrivingGame {
   private readonly chunks: ChunkManager;
   private readonly landmarks: LandmarksSystem;
   private readonly ambientLife: AmbientLifeSystem;
+  private readonly destructibles: DestructibleSystem;
   private readonly pedestrians: PedestrianSystem;
   private readonly skyLife: SkyLifeSystem;
   private readonly carPhysics: CarPhysics;
@@ -90,6 +92,9 @@ export class DrivingGame {
     this.ambientLife = new AmbientLifeSystem();
     this.scene.add(this.ambientLife.group);
 
+    this.destructibles = new DestructibleSystem();
+    this.scene.add(this.destructibles.group);
+
     this.pedestrians = new PedestrianSystem();
     this.scene.add(this.pedestrians.group);
 
@@ -108,15 +113,25 @@ export class DrivingGame {
     this.hud = new Hud();
     this.minimap = new Minimap();
     this.settingsStore = new SettingsStore();
-    this.settingsMenu = new SettingsMenu(this.settingsStore, (open) => {
-      this.isPaused = open;
-      this.audio.setPaused(open);
-      this.input.clear();
-      if (!open) {
-        // Prevent the Escape key that closed the dialog from re-opening it on the same tick
-        this.skipMenuOpenFrames = 2;
+    this.settingsMenu = new SettingsMenu(
+      this.settingsStore,
+      (open) => {
+        this.isPaused = open;
+        this.audio.setPaused(open);
+        this.input.clear();
+        if (!open) {
+          // Prevent the Escape key that closed the dialog from re-opening it on the same tick
+          this.skipMenuOpenFrames = 2;
+        }
+      },
+      () => {
+        const progress = this.destructibles.resetBillboards();
+        this.settingsMenu.updateBillboardProgress(progress.smashed, progress.total);
+        this.hud.showToast(`BILLBOARD PROGRESS RESET (0/${progress.total})`);
       }
-    });
+    );
+    const initialBillboards = this.destructibles.getBillboardProgress();
+    this.settingsMenu.updateBillboardProgress(initialBillboards.smashed, initialBillboards.total);
 
     this.applySettings(this.settingsStore.get(), true);
     this.settingsStore.subscribe((next) => this.applySettings(next, false));
@@ -340,13 +355,74 @@ export class DrivingGame {
       }
     }
 
-    // Update ambient traffic (with player bump collisions), pedestrians, drones/blimp/birds, sailboats & clouds
-    const trafficImpact = this.ambientLife.update(
+    // Update ambient traffic (signals, horns, city + highway bump collisions), destructibles, pedestrians & sky life
+    const trafficResult = this.ambientLife.update(
       dt,
       this.elapsed,
       this.carPhysics.position,
       this.carPhysics.velocity
     );
+    const trafficImpact = trafficResult.bumpImpact;
+    if (trafficResult.hornTriggered) {
+      this.audio.playCarHorn(trafficResult.hornIsHeavy, trafficResult.hornIntensity);
+    }
+
+    const destructResult = this.destructibles.update(
+      dt,
+      this.elapsed,
+      this.carPhysics.position,
+      this.carPhysics.velocity,
+      this.sky.nightFactor
+    );
+    for (const hit of destructResult.propHits) {
+      this.audio.playPropSmash(hit.kind, hit.impactSpeed);
+      if (hit.kind === 'hydrant') {
+        this.audio.playHydrantGeyser();
+      }
+      const puffColor =
+        hit.kind === 'cone'
+          ? 0xf97316
+          : hit.kind === 'bench'
+            ? 0x9a5b32
+            : hit.kind === 'hydrant'
+              ? 0xdc2626
+              : 0x94a3b8;
+      this.particles.spawnPuff(
+        hit.x,
+        hit.y,
+        hit.z,
+        (Math.random() - 0.5) * 4,
+        2.2 + Math.random() * 2,
+        (Math.random() - 0.5) * 4,
+        puffColor,
+        0.24,
+        0.7,
+        0.42
+      );
+    }
+    for (const pulse of destructResult.geyserPulses) {
+      this.particles.spawnHydrantGeyser(pulse.x, pulse.y, pulse.z, pulse.strength);
+    }
+    for (const bb of destructResult.billboardSmashes) {
+      this.particles.spawnBillboardShatter(
+        bb.x,
+        bb.y,
+        bb.z,
+        bb.colorHex,
+        this.carPhysics.velocity.x,
+        this.carPhysics.velocity.z
+      );
+      this.audio.playBillboardSmash();
+      this.carPhysics.boost = Math.min(100, this.carPhysics.boost + 50);
+      this.carPhysics.totalScore += bb.allCompleted ? 2500 : 500;
+      this.settingsMenu.updateBillboardProgress(bb.smashedCount, bb.totalCount);
+      this.hud.showToast(
+        bb.allCompleted
+          ? `ALL ${bb.totalCount}/${bb.totalCount} BILLBOARDS SMASHED! +2500`
+          : `BILLBOARD ${bb.smashedCount}/${bb.totalCount}  +500`
+      );
+    }
+
     this.pedestrians.update(dt, this.elapsed, this.carPhysics.position);
     this.skyLife.update(dt, this.elapsed, this.sky.nightFactor);
 
@@ -464,6 +540,7 @@ export class DrivingGame {
       this.sky.getTimeLabel(),
       this.weather.getState(),
       this.weather.getBadgeLabel(),
+      this.destructibles.getBillboardProgress(),
       this.chaseCam.mode,
       this.audio.muted,
       {
