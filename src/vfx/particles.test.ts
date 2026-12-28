@@ -36,6 +36,8 @@ describe('ParticleSystem.setDensity', () => {
 
     ps.setDensity(DENSITY_MULTIPLIERS.high);
     ps.spawnPropDebris(0, 0, 0, 'tree', 0.7);
+    ps.spawnTireSpray(0, 0.2, 0, 0, 0.5, 4, 0.8, false);
+    ps.spawnTireSpray(0, 0.2, 0, 0, 0.5, 4, 0.9, true);
     ps.update(0.05);
 
     expect(ps.getActiveLimits().density).toBe(1);

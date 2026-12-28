@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SHADOW_MAP_SIZES, ShadowQuality } from '../game/settings';
+import type { WeatherAtmosphere } from './weather';
 
 export class SkySystem {
   readonly sunLight: THREE.DirectionalLight;
@@ -40,10 +41,28 @@ export class SkySystem {
   private readonly sunsetSun = new THREE.Color(0xff9b54);
   private readonly nightMoon = new THREE.Color(0x93c5fd);
 
+  private readonly overcastDayTop = new THREE.Color(0x46556a);
+  private readonly overcastDayHorizon = new THREE.Color(0x8394a8);
+  private readonly overcastDayBottom = new THREE.Color(0x4e5c6d);
+
+  private readonly overcastNightTop = new THREE.Color(0x050814);
+  private readonly overcastNightHorizon = new THREE.Color(0x111a2e);
+  private readonly overcastNightBottom = new THREE.Color(0x080d18);
+
+  private readonly snowHorizonTint = new THREE.Color(0xcbdbe9);
+  private readonly lightningColor = new THREE.Color(0xe0f2fe);
+
   private readonly tmpTop = new THREE.Color();
   private readonly tmpHorizon = new THREE.Color();
   private readonly tmpBottom = new THREE.Color();
+  private readonly tmpOvercastTop = new THREE.Color();
+  private readonly tmpOvercastHorizon = new THREE.Color();
+  private readonly tmpOvercastBottom = new THREE.Color();
+  private readonly tmpWhite = new THREE.Color(0xffffff);
+  private readonly tmpGroundDay = new THREE.Color(0x646e78);
+  private readonly tmpGroundSunset = new THREE.Color(0x6e4a44);
   private readonly tmpSunDir = new THREE.Vector3();
+  private readonly tmpLightDir = new THREE.Vector3();
 
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
     this.scene = scene;
@@ -223,8 +242,13 @@ export class SkySystem {
     return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
   }
 
-  update(dt: number, anchorPos: THREE.Vector3): void {
+  update(dt: number, anchorPos: THREE.Vector3, weather?: WeatherAtmosphere): void {
     this.timeOfDay = (this.timeOfDay + dt / 280) % 1;
+
+    const fogFactor = weather?.fogFactor ?? 0;
+    const overcastFactor = weather?.overcastFactor ?? 0;
+    const snowFactor = weather?.snowFactor ?? 0;
+    const lightningFlash = weather?.lightningFlash ?? 0;
 
     const sunAngle = (this.timeOfDay - 0.25) * Math.PI * 2;
     const sunY = Math.sin(sunAngle);
@@ -240,6 +264,29 @@ export class SkySystem {
     this.tmpHorizon.copy(this.nightHorizon).lerp(this.dayHorizon, dayFactor).lerp(this.sunsetHorizon, sunsetFactor * 0.85);
     this.tmpBottom.copy(this.nightBottom).lerp(this.dayBottom, dayFactor).lerp(this.sunsetBottom, sunsetFactor * 0.7);
 
+    // Apply weather overcast/fog desaturation coherently across Day, Sunset & Night
+    if (overcastFactor > 0.001 || fogFactor > 0.001 || snowFactor > 0.001) {
+      this.tmpOvercastTop.copy(this.overcastNightTop).lerp(this.overcastDayTop, dayFactor);
+      this.tmpOvercastHorizon
+        .copy(this.overcastNightHorizon)
+        .lerp(this.overcastDayHorizon, dayFactor)
+        .lerp(this.snowHorizonTint, snowFactor * dayFactor * 0.48);
+      this.tmpOvercastBottom.copy(this.overcastNightBottom).lerp(this.overcastDayBottom, dayFactor);
+
+      this.tmpTop.lerp(this.tmpOvercastTop, Math.min(0.92, overcastFactor * 0.88));
+      this.tmpHorizon.lerp(
+        this.tmpOvercastHorizon,
+        Math.min(0.94, overcastFactor * 0.8 + fogFactor * 0.26)
+      );
+      this.tmpBottom.lerp(this.tmpOvercastBottom, Math.min(0.9, overcastFactor * 0.85));
+    }
+
+    // Storm lightning illumination pulse across the sky dome & horizon
+    if (lightningFlash > 0.001) {
+      this.tmpTop.lerp(this.lightningColor, lightningFlash * 0.58);
+      this.tmpHorizon.lerp(this.lightningColor, lightningFlash * 0.46);
+    }
+
     this.skyUniforms.uTopColor.value.copy(this.tmpTop);
     this.skyUniforms.uHorizonColor.value.copy(this.tmpHorizon);
     this.skyUniforms.uBottomColor.value.copy(this.tmpBottom);
@@ -249,15 +296,20 @@ export class SkySystem {
     this.skyUniforms.uSunColor.value
       .copy(this.daySun)
       .lerp(this.sunsetSun, sunsetFactor * 0.9);
-    this.skyUniforms.uSunGlow.value = Math.max(0, Math.min(1, (sunY + 0.14) / 0.3));
+    const baseSunGlow = Math.max(0, Math.min(1, (sunY + 0.14) / 0.3));
+    this.skyUniforms.uSunGlow.value =
+      baseSunGlow * (1 - overcastFactor * 0.88) * (1 - fogFactor * 0.55);
 
-    // Fog matches horizon seamlessly
+    // Fog matches horizon seamlessly and thickens strongly in Fog/Rain/Storm/Snow
     this.fog.color.copy(this.tmpHorizon);
     (this.scene.background as THREE.Color).copy(this.tmpHorizon);
-    this.fog.density = 0.00082 + sunsetFactor * 0.00025 + this.nightFactor * 0.00035;
+    const baseFogDensity = 0.00082 + sunsetFactor * 0.00025 + this.nightFactor * 0.00035;
+    this.fog.density = baseFogDensity + fogFactor * 0.0048 + overcastFactor * 0.00045;
 
-    // Environment reflections stay vibrant during day/sunset and cool-lit at night
-    this.scene.environmentIntensity = 0.36 + dayFactor * 0.62 + sunsetFactor * 0.15;
+    // Environment reflections stay vibrant in clear weather and dim smoothly in storms
+    const baseEnv = 0.36 + dayFactor * 0.62 + sunsetFactor * 0.15;
+    this.scene.environmentIntensity =
+      baseEnv * (1 - overcastFactor * 0.42) + lightningFlash * 0.45;
 
     // Texel-snap shadow anchor so shadows never shimmer when moving
     const snap = 2.0;
@@ -268,39 +320,49 @@ export class SkySystem {
     // Keep primary directional light elevated enough for clean shadows (switches to cool moonlight at night)
     const dirY = Math.max(0.32, Math.abs(sunY));
     const dirX = sunY >= 0 ? sunX : -sunX;
-    const lightDir = new THREE.Vector3(dirX, dirY, sunZ).normalize();
+    this.tmpLightDir.set(dirX, dirY, sunZ).normalize();
 
-    this.sunLight.position.set(sx, sy, sz).addScaledVector(lightDir, 180);
+    this.sunLight.position.set(sx, sy, sz).addScaledVector(this.tmpLightDir, 180);
     this.sunLight.target.position.set(sx, sy, sz);
     this.sunLight.target.updateMatrixWorld();
 
     this.sunLight.color
       .copy(this.nightMoon)
       .lerp(this.daySun, dayFactor)
-      .lerp(this.sunsetSun, sunsetFactor * 0.8);
-    this.sunLight.intensity = 0.72 + dayFactor * 1.55 + sunsetFactor * 0.25;
+      .lerp(this.sunsetSun, sunsetFactor * 0.8)
+      .lerp(this.lightningColor, lightningFlash * 0.75);
+    const baseSunIntensity = 0.72 + dayFactor * 1.55 + sunsetFactor * 0.25;
+    this.sunLight.intensity =
+      baseSunIntensity * (1 - overcastFactor * 0.56) + lightningFlash * 2.4;
 
     // Opposite fill light prevents black backsides on car & skyscrapers
-    this.fillLight.position.set(sx - lightDir.x * 120, sy + 75, sz - lightDir.z * 120);
+    this.fillLight.position.set(
+      sx - this.tmpLightDir.x * 120,
+      sy + 75,
+      sz - this.tmpLightDir.z * 120
+    );
     this.fillLight.target.position.set(sx, sy, sz);
     this.fillLight.target.updateMatrixWorld();
-    this.fillLight.color.copy(this.tmpHorizon).lerp(new THREE.Color(0xffffff), 0.35);
-    this.fillLight.intensity = 0.42 + dayFactor * 0.38 + sunsetFactor * 0.25;
+    this.fillLight.color.copy(this.tmpHorizon).lerp(this.tmpWhite, 0.35);
+    const baseFillIntensity = 0.42 + dayFactor * 0.38 + sunsetFactor * 0.25;
+    this.fillLight.intensity =
+      baseFillIntensity * (1 - overcastFactor * 0.28) + lightningFlash * 1.05;
 
     // Hemisphere sky/ground bounce stays generous at sunset & night so roads & cars remain clearly readable
-    this.hemiLight.color.copy(this.tmpHorizon).lerp(new THREE.Color(0xffffff), 0.28);
+    this.hemiLight.color.copy(this.tmpHorizon).lerp(this.tmpWhite, 0.28);
     this.hemiLight.groundColor
       .setHex(0x283548)
-      .lerp(new THREE.Color(0x646e78), dayFactor)
-      .lerp(new THREE.Color(0x6e4a44), sunsetFactor * 0.5);
-    this.hemiLight.intensity = 0.72 + dayFactor * 0.55 + sunsetFactor * 0.18;
+      .lerp(this.tmpGroundDay, dayFactor)
+      .lerp(this.tmpGroundSunset, sunsetFactor * 0.5);
+    const baseHemiIntensity = 0.72 + dayFactor * 0.55 + sunsetFactor * 0.18;
+    this.hemiLight.intensity =
+      baseHemiIntensity * (1 - overcastFactor * 0.22) + lightningFlash * 0.9;
 
-    // Sky dome & stars follow player anchor
+    // Sky dome & stars follow player anchor; stars hide behind overcast cloud decks and fog
     this.skyDome.position.copy(anchorPos);
     this.stars.position.copy(anchorPos);
-    (this.stars.material as THREE.PointsMaterial).opacity = Math.max(
-      0,
-      (this.nightFactor - 0.18) / 0.82
-    );
+    const starVis = Math.max(0, 1 - overcastFactor * 1.15 - fogFactor * 0.85);
+    (this.stars.material as THREE.PointsMaterial).opacity =
+      Math.max(0, (this.nightFactor - 0.18) / 0.82) * starVis;
   }
 }

@@ -880,7 +880,7 @@ export class CarMesh {
     return light;
   }
 
-  sync(physics: CarPhysics, nightFactor: number, time: number): void {
+  sync(physics: CarPhysics, nightFactor: number, time: number, rainLightFactor = 0): void {
     this.group.position.copy(physics.position);
     this.group.quaternion.copy(physics.quaternion);
 
@@ -919,8 +919,13 @@ export class CarMesh {
 
     // 5. Brake, Reverse & F1 Center Rain/Brake Strobe
     this.brakeLightMat.emissiveIntensity = physics.isBraking ? 3.6 : 0.8 + nightFactor * 0.55;
-    const f1Blink = physics.isBraking && Math.sin(time * 28) > 0;
-    this.f1RainLightMat.emissiveIntensity = f1Blink ? 3.5 : nightFactor * 0.4;
+    const brakeStrobe = physics.isBraking && Math.sin(time * 28) > 0;
+    const rainStrobe = rainLightFactor > 0.25 && Math.sin(time * 10) > 0;
+    this.f1RainLightMat.emissiveIntensity = brakeStrobe
+      ? 3.5
+      : rainStrobe
+        ? 2.2 * rainLightFactor
+        : nightFactor * 0.4;
     this.reverseLightMat.emissiveIntensity = physics.gear === 'R' ? 3.0 : 0;
 
     // 6. Progressive Visual Damage

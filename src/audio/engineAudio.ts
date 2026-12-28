@@ -7,6 +7,7 @@ export class EngineAudio {
   private engineGain: GainNode | null = null;
   private screechGain: GainNode | null = null;
   private windGain: GainNode | null = null;
+  private rainGain: GainNode | null = null;
 
   muted = false;
   paused = false;
@@ -107,6 +108,25 @@ export class EngineAudio {
       windSrc.start();
       this.windGain = windGain;
 
+      // Subtle rain ambience voice
+      const rainSrc = ctx.createBufferSource();
+      rainSrc.buffer = noiseBuf;
+      rainSrc.loop = true;
+
+      const rainFilter = ctx.createBiquadFilter();
+      rainFilter.type = 'bandpass';
+      rainFilter.frequency.value = 1650;
+      rainFilter.Q.value = 0.7;
+
+      const rainGain = ctx.createGain();
+      rainGain.gain.value = 0;
+
+      rainSrc.connect(rainFilter);
+      rainFilter.connect(rainGain);
+      rainGain.connect(master);
+      rainSrc.start();
+      this.rainGain = rainGain;
+
       this.initialized = true;
     } catch {
       // Ignore if audio context cannot be created
@@ -138,7 +158,8 @@ export class EngineAudio {
     driftIntensity: number,
     isBoosting: boolean,
     onAsphalt: boolean,
-    isSubmerged = false
+    isSubmerged = false,
+    rainIntensity = 0
   ): void {
     if (!this.initialized || !this.ctx || !this.osc1 || !this.osc2 || !this.engineFilter || !this.engineGain) {
       return;
@@ -163,6 +184,64 @@ export class EngineAudio {
       const windLevel = isSubmerged ? 0 : Math.max(0, (speedKmh - 50) / 180) * 0.22;
       this.windGain.gain.setTargetAtTime(windLevel, now, 0.08);
     }
+
+    if (this.rainGain) {
+      const clampedRain = Math.max(0, Math.min(1, rainIntensity));
+      const rainLevel = isSubmerged ? 0 : clampedRain * 0.085;
+      this.rainGain.gain.setTargetAtTime(rainLevel, now, 0.15);
+    }
+  }
+
+  playThunder(intensity = 0.8): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+    const clamped = Math.max(0.35, Math.min(1, intensity));
+    const duration = 2.1 + clamped * 0.85;
+
+    // Rolling filtered noise rumble with subtle crackle surges
+    const len = Math.floor(this.ctx.sampleRate * duration);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const t = i / len;
+      const attack = Math.min(1, t / 0.06);
+      const decay = Math.exp(-t * 2.5);
+      const surge = 0.65 + 0.35 * Math.sin(t * Math.PI * 6.5) * Math.sin(t * Math.PI * 2.2);
+      data[i] = (Math.random() * 2 - 1) * attack * decay * surge;
+    }
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(280 + clamped * 140, now);
+    filter.frequency.exponentialRampToValueAtTime(55, now + duration);
+    filter.Q.value = 1.4;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.45 + clamped * 0.35, now + 0.09);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(now);
+
+    // Deep sub-bass thunder shockwave
+    const subOsc = this.ctx.createOscillator();
+    const subGain = this.ctx.createGain();
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(62, now);
+    subOsc.frequency.exponentialRampToValueAtTime(26, now + 1.35);
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.32 * clamped, now + 0.08);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 1.45);
+    subOsc.connect(subGain);
+    subGain.connect(this.masterGain);
+    subOsc.start(now);
+    subOsc.stop(now + 1.5);
   }
 
   playWaterSplash(intensity = 0.8): void {

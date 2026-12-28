@@ -1,5 +1,6 @@
 import { CarPhysics } from '../vehicle/carPhysics';
 import { CameraMode } from '../camera/chaseCamera';
+import type { WeatherState } from '../world/weather';
 
 export interface RaceTelemetry {
   zoneName: string;
@@ -31,6 +32,7 @@ export class Hud {
   private readonly raceEl: HTMLElement;
   private readonly surfaceEl: HTMLElement;
   private readonly timeEl: HTMLElement;
+  private readonly weatherEl: HTMLElement;
   private readonly fpsEl: HTMLElement;
   private readonly driftBannerEl: HTMLElement;
   private readonly toastEl: HTMLElement;
@@ -54,6 +56,7 @@ export class Hud {
     this.raceEl = document.getElementById('hud-race')!;
     this.surfaceEl = document.getElementById('hud-surface')!;
     this.timeEl = document.getElementById('hud-time')!;
+    this.weatherEl = document.getElementById('hud-weather')!;
     this.fpsEl = document.getElementById('hud-fps')!;
     this.driftBannerEl = document.getElementById('hud-drift')!;
     this.toastEl = document.getElementById('hud-toast')!;
@@ -83,6 +86,8 @@ export class Hud {
     car: CarPhysics,
     fps: number,
     timeLabel: string,
+    weatherState: WeatherState,
+    weatherLabel: string,
     camMode: CameraMode,
     muted: boolean,
     race: RaceTelemetry
@@ -135,6 +140,8 @@ export class Hud {
                   : car.surface.toUpperCase();
     this.surfaceEl.textContent = surfaceLabel;
     this.timeEl.textContent = timeLabel;
+    this.weatherEl.textContent = weatherLabel;
+    this.weatherEl.className = `badge weather-${weatherState}`;
     this.fpsEl.textContent = `${fps} FPS`;
     this.camBadgeEl.textContent = `CAM: ${camMode.toUpperCase()}`;
     this.audioBadgeEl.textContent = muted ? 'AUDIO: OFF' : 'AUDIO: ON';
