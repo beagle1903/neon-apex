@@ -165,7 +165,10 @@ function getRoadBaseHeight(z: number): number {
   const rx = getRoadCenterX(z);
   const distFromFlat = z > CITY_CONFIG.MAX_Z ? z - CITY_CONFIG.MAX_Z : CITY_CONFIG.BRIDGE_END_Z - z;
   const blend = smoothstep(20, 180, distFromFlat);
-  const rolling = fbm2D(rx * 0.0024, z * 0.0024, 3, 4242) * 20 + 6;
+  const rolling = Math.max(
+    CITY_CONFIG.WATER_Y + 2.5,
+    fbm2D(rx * 0.0024, z * 0.0024, 3, 4242) * 20 + 6
+  );
   return CITY_CONFIG.GROUND_Y * (1 - blend) + rolling * blend;
 }
 

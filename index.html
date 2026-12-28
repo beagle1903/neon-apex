@@ -26,10 +26,48 @@
           <span id="hud-time" class="badge">08:24</span>
           <span id="hud-weather" class="badge weather-clear">CLEAR</span>
           <span id="hud-billboards" class="badge billboard-badge">SMASH 0/18</span>
+          <span id="hud-missions" class="badge mission-badge">MISSIONS 0/6 [J]</span>
           <span id="hud-cam" class="badge">CAM: CHASE</span>
           <span id="hud-audio" class="badge">AUDIO: ON</span>
           <span id="hud-fps" class="badge muted">60 FPS</span>
         </div>
+
+        <section id="hud-mission" class="mission-panel" aria-live="polite" hidden>
+          <div class="mission-panel-header">
+            <div class="mission-panel-title-wrap">
+              <span id="hud-mission-name" class="mission-panel-name">DOWNTOWN EXPRESS</span>
+              <span id="hud-mission-fragile" class="mission-fragile-tag" hidden>FRAGILE</span>
+            </div>
+            <span class="mission-cancel-hint">[X] CANCEL</span>
+          </div>
+          <div class="mission-panel-stats">
+            <div class="mission-stat">
+              <span class="mission-stat-label">TIME LEFT</span>
+              <span id="hud-mission-timer" class="mission-stat-value timer">00:44.0</span>
+            </div>
+            <div class="mission-stat">
+              <span class="mission-stat-label">DISTANCE</span>
+              <span id="hud-mission-dist" class="mission-stat-value">640 m</span>
+            </div>
+            <div class="mission-stat">
+              <span class="mission-stat-label">TARGET</span>
+              <span id="hud-mission-medal" class="mission-stat-value medal-gold">GOLD &lt; 21s</span>
+            </div>
+          </div>
+          <div id="hud-cargo-row" class="cargo-integrity-group" hidden>
+            <div class="bar-header">
+              <span id="hud-cargo-label" class="bar-label cargo-label">CARGO INTEGRITY</span>
+              <span id="hud-cargo-pct" class="cargo-pct">100%</span>
+            </div>
+            <progress
+              id="hud-cargo-meter"
+              class="cargo-progress"
+              max="100"
+              value="100"
+              aria-labelledby="hud-cargo-label"
+            ></progress>
+          </div>
+        </section>
       </div>
 
       <div id="hud-controls" class="hud-top-right">
@@ -43,6 +81,8 @@
           <kbd>V</kbd><span>Change Car Paint</span>
           <kbd>T</kbd><span>Time of Day</span>
           <kbd>G</kbd><span>Cycle Weather</span>
+          <kbd>J</kbd><span>Missions &amp; Deliveries</span>
+          <kbd>X</kbd><span>Cancel / Retry Mission</span>
           <kbd>R</kbd><span>Reset to Road</span>
           <kbd>M</kbd><span>Mute Audio</span>
           <kbd>ESC / O</kbd><span>Pause &amp; Settings</span>
@@ -188,12 +228,39 @@
             <span class="setting-name">Bonus Billboards <span id="settings-billboard-count" class="setting-sub">0/18</span></span>
             <button type="button" id="settings-reset-billboards" class="btn-inline">Reset Progress</button>
           </div>
+          <div class="setting-row">
+            <span class="setting-name">Mission Medals <span id="settings-mission-count" class="setting-sub mission-sub">0/6</span></span>
+            <button type="button" id="settings-reset-missions" class="btn-inline">Reset Progress</button>
+          </div>
         </section>
       </div>
 
       <div class="settings-footer">
         <button type="button" id="settings-reset" class="btn-secondary">Reset Defaults</button>
         <button type="button" id="settings-resume" class="btn-primary" autofocus>Resume Driving</button>
+      </div>
+    </dialog>
+
+    <dialog id="mission-dialog" class="settings-dialog mission-dialog" closedby="any" aria-labelledby="mission-dialog-title">
+      <div class="settings-header">
+        <div class="settings-title-group">
+          <h1 id="mission-dialog-title" class="settings-title">MISSIONS &amp; DELIVERIES</h1>
+          <span id="mission-dialog-progress" class="settings-chip">0/6 COMPLETED</span>
+        </div>
+        <button type="button" id="mission-dialog-close" class="settings-icon-btn" aria-label="Close missions">
+          ✕
+        </button>
+      </div>
+
+      <div id="mission-list" class="settings-body mission-list"></div>
+
+      <div class="settings-footer">
+        <button type="button" id="mission-dialog-cancel-active" class="btn-secondary btn-danger" hidden>
+          Cancel Active Mission
+        </button>
+        <button type="button" id="mission-dialog-resume" class="btn-primary" autofocus>
+          Resume Driving
+        </button>
       </div>
     </dialog>
 
