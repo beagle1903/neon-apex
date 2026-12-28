@@ -779,9 +779,11 @@ export class MissionSystem {
   }
 
   private loadRecords(): void {
-    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (typeof window === 'undefined') return;
     try {
-      const raw = window.localStorage.getItem(this.storageKey);
+      const storage = window.localStorage;
+      if (!storage) return;
+      const raw = storage.getItem(this.storageKey);
       if (!raw) return;
       const parsed = JSON.parse(raw) as Record<string, Partial<MissionRecord>>;
       if (!parsed || typeof parsed !== 'object') return;
@@ -808,20 +810,22 @@ export class MissionSystem {
         }
       }
     } catch {
-      // Ignore malformed storage data
+      // Ignore storage access errors (e.g. SecurityError) or malformed data
     }
   }
 
   private saveRecords(): void {
-    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (typeof window === 'undefined') return;
     try {
+      const storage = window.localStorage;
+      if (!storage) return;
       const payload: Record<string, MissionRecord> = {};
       for (const [id, rec] of this.records.entries()) {
         payload[id] = rec;
       }
-      window.localStorage.setItem(this.storageKey, JSON.stringify(payload));
+      storage.setItem(this.storageKey, JSON.stringify(payload));
     } catch {
-      // Ignore storage quota or private mode errors
+      // Ignore storage access errors (e.g. SecurityError), quota, or private mode errors
     }
   }
 }

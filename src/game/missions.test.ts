@@ -218,4 +218,22 @@ describe('MissionSystem', () => {
     expect(destroyedOutcome?.cargoIntegrity).toBe(0);
     expect(sys.getState()).toBe('failed');
   });
+
+  it('handles SecurityError from restricted window.localStorage access without throwing', () => {
+    const restrictedWindow = {};
+    Object.defineProperty(restrictedWindow, 'localStorage', {
+      get() {
+        throw new DOMException('Storage access denied', 'SecurityError');
+      },
+    });
+    (globalThis as { window?: unknown }).window = restrictedWindow;
+
+    expect(() => {
+      const sys = new MissionSystem('test:missions:restricted');
+      const mission = MISSION_CATALOG[0];
+      sys.startMission(mission.id);
+      sys.update(10, 10, new THREE.Vector3(mission.endX, 4.7, mission.endZ));
+      sys.resetRecords();
+    }).not.toThrow();
+  });
 });
