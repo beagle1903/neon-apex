@@ -104,8 +104,8 @@ export function getBridgeHeight(x: number, z: number): number | null {
   }
   const len = CITY_CONFIG.BRIDGE_START_Z - CITY_CONFIG.BRIDGE_END_Z; // 440
   const t = (CITY_CONFIG.BRIDGE_START_Z - z) / len; // 0..1
-  // Smooth arch climbing from GROUND_Y (4) up to BRIDGE_PEAK_Y (22) and back down
-  const arch = Math.sin(t * Math.PI);
+  // C^infinity cosine-bell arch with zero slope (dY/dZ = 0) at both ends (z=-500, z=-940) and crest (z=-720)
+  const arch = 0.5 * (1 - Math.cos(t * Math.PI * 2));
   return CITY_CONFIG.GROUND_Y + arch * (CITY_CONFIG.BRIDGE_PEAK_Y - CITY_CONFIG.GROUND_Y);
 }
 

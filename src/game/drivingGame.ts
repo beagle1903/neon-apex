@@ -704,26 +704,27 @@ export class DrivingGame {
       this.carPhysics.position.x,
       this.carPhysics.position.z,
       this.elapsed,
-      this.sky.nightFactor
+      this.sky.nightFactor,
+      activeWeather.wetness,
+      activeWeather.snowFactor
     );
     this.landmarks.update(
       dt,
       this.elapsed,
       this.circuitRace.nextCheckpointIndex,
-      this.sky.nightFactor
+      this.sky.nightFactor,
+      activeWeather.wetness,
+      activeWeather.snowFactor
     );
     this.sky.update(dt, this.carPhysics.position, activeWeather);
-    const carHeadlightFactor = Math.min(
-      1,
-      Math.max(
-        this.sky.nightFactor,
-        activeWeather.overcastFactor * 0.55 + activeWeather.fogFactor * 0.25
-      )
-    );
-    const rainLightFactor = Math.max(activeWeather.precipIntensity, activeWeather.fogFactor * 0.6);
-    this.carMesh.sync(this.carPhysics, carHeadlightFactor, this.elapsed, rainLightFactor, dt);
+    const lowVisLightFactor = Math.max(activeWeather.precipIntensity, activeWeather.fogFactor * 0.6);
+    this.carMesh.sync(this.carPhysics, this.sky.nightFactor, this.elapsed, lowVisLightFactor, dt);
     this.particles.update(dt);
     const policeTelemetry = this.police.getTelemetry();
+    const rainAudioIntensity =
+      activeWeather.state === 'snow'
+        ? 0
+        : activeWeather.precipIntensity * (1 - activeWeather.snowFactor);
     this.audio.update(
       this.carPhysics.rpm,
       this.carPhysics.speedKmh,
@@ -733,7 +734,7 @@ export class DrivingGame {
         this.carPhysics.surface === 'bridge' ||
         this.carPhysics.surface === 'ramp',
       this.carPhysics.isSubmerged,
-      activeWeather.precipIntensity * (1 - activeWeather.snowFactor),
+      rainAudioIntensity,
       policeTelemetry.sirenIntensity,
       policeTelemetry.sirenUrgency
     );

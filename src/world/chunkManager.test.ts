@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { ChunkManager } from './chunkManager';
 import { getNearbyBuildingColliders } from './cityData';
+import { SkyLifeSystem } from './skyDrones';
 
 function createMockCanvas() {
   const ctx = {
@@ -180,5 +181,37 @@ describe('ChunkManager GPU Disposal & Batched City Signals (#40, #41)', () => {
     expect(a).toBe(b);
     expect(a.length).toBeGreaterThan(0);
     expect(typeof a[0].maxY).toBe('number');
+  });
+
+  it('modulates road/terrain roughness for wet/snow weather and fades daytime drone cones (#37, #44)', () => {
+    const cm = new ChunkManager();
+    cm.setViewRadius(1);
+    cm.initAround(0, 18);
+
+    // Dry road baseline
+    cm.update(0, 18, 1.0, 0, 0, 0);
+    const dry = cm.getWeatherMaterialState();
+    expect(dry.cityRoadRoughness).toBeGreaterThan(0.8);
+
+    // Wet rain/storm drops roughness & raises reflections
+    cm.update(0, 18, 1.1, 0, 1.0, 0);
+    const wet = cm.getWeatherMaterialState();
+    expect(wet.cityRoadRoughness).toBeLessThan(0.25);
+    expect(wet.highwayRoughness).toBeLessThan(0.25);
+    expect(wet.cityRoadEnvMapIntensity).toBeGreaterThan(dry.cityRoadEnvMapIntensity + 1.0);
+    expect(wet.terrainRoughness).toBeLessThan(dry.terrainRoughness - 0.3);
+
+    // Alpine snow restores matte crystalline roughness
+    cm.update(0, 18, 1.2, 0, 0.25, 1.0);
+    const snow = cm.getWeatherMaterialState();
+    expect(snow.cityRoadRoughness).toBeGreaterThan(0.65);
+
+    // Sky drones fade scanner cones to 0 opacity in daylight and glow at night
+    const skyLife = new SkyLifeSystem();
+    skyLife.update(0.016, 1.0, 0);
+    expect(skyLife.getDroneConeState()).toEqual({ opacity: 0, visible: false });
+    skyLife.update(0.016, 2.0, 1.0);
+    expect(skyLife.getDroneConeState().visible).toBe(true);
+    expect(skyLife.getDroneConeState().opacity).toBeGreaterThan(0.2);
   });
 });

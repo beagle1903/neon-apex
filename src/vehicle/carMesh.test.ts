@@ -78,4 +78,24 @@ describe('CarMesh dt-independent visual smoothing (#42)', () => {
     expect(mesh30.getActiveWingPitch()).toBeGreaterThan(initialPitch);
     expect(mesh30.getBrakeHeat()).toBeGreaterThan(0.5);
   });
+
+  it('keeps daytime FOG/RAIN headlights & neon underglow off while preserving bright night beams (#44)', () => {
+    const physics = new CarPhysics();
+    physics.isBoosting = false;
+    const mesh = new CarMesh();
+
+    // Midday FOG/RAIN (nightFactor = 0, lowVis = 0.74): lenses glow, but no harsh ground spot pools or neon underglow
+    mesh.sync(physics, 0, 1.0, 0.74, 1 / 60);
+    const dayRain = mesh.getLightingState();
+    expect(dayRain.headSpotIntensity).toBe(0);
+    expect(dayRain.underglowIntensity).toBe(0);
+    expect(dayRain.headlightEmissive).toBeGreaterThan(2.0);
+    expect(dayRain.drlEmissive).toBeGreaterThan(2.0);
+
+    // Night driving (nightFactor = 1): full headlight ground beams & neon underglow active
+    mesh.sync(physics, 1, 1.0, 0, 1 / 60);
+    const night = mesh.getLightingState();
+    expect(night.headSpotIntensity).toBeGreaterThan(20);
+    expect(night.underglowIntensity).toBeGreaterThan(2.5);
+  });
 });

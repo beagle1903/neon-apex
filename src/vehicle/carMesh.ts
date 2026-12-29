@@ -961,6 +961,20 @@ export class CarMesh {
     return this.brakeHeat;
   }
 
+  getLightingState(): {
+    headSpotIntensity: number;
+    underglowIntensity: number;
+    headlightEmissive: number;
+    drlEmissive: number;
+  } {
+    return {
+      headSpotIntensity: this.headSpotL.intensity,
+      underglowIntensity: this.underglowLight.intensity,
+      headlightEmissive: this.headlightMat.emissiveIntensity,
+      drlEmissive: this.drlMat.emissiveIntensity,
+    };
+  }
+
   cyclePaint(): string {
     this.liveryIdx = (this.liveryIdx + 1) % LIVERIES.length;
     const liv = LIVERIES[this.liveryIdx];
@@ -1055,17 +1069,21 @@ export class CarMesh {
     this.hoodVentMesh.rotation.x = 0.16 + bend * 0.3;
     this.hoodVentMesh.position.y = 0.43 + bend * 0.09;
 
-    // 7. Auto Headlights & Underglow
-    const beamPower = nightFactor > 0.2 ? nightFactor * 26 : 0;
+    // 7. Auto Headlights & Underglow (decouple daytime low-visibility lens/DRL glow from night ground beams & neon underglow)
+    const lensGlow = Math.min(1, Math.max(nightFactor, rainLightFactor * 0.75));
+    const nightBeam = nightFactor > 0.22 ? ((nightFactor - 0.22) / 0.78) * 26 : 0;
+    const stormMistBeam =
+      rainLightFactor > 0.88 ? ((rainLightFactor - 0.88) / 0.12) * 2.2 : 0;
+    const beamPower = Math.max(nightBeam, stormMistBeam);
     const rightFlicker = dmg > 0.55 && Math.sin(time * 34) > 0.35 ? 0.15 : 1;
     this.headSpotL.intensity = physics.isWrecked ? 0 : beamPower;
     this.headSpotR.intensity = physics.isWrecked ? 0 : beamPower * rightFlicker;
-    this.headlightMat.emissiveIntensity = physics.isWrecked ? 0.1 : 1.2 + nightFactor * 2.4;
-    this.drlMat.emissiveIntensity = physics.isWrecked ? 0.15 : 1.6 + nightFactor * 1.5;
+    this.headlightMat.emissiveIntensity = physics.isWrecked ? 0.1 : 1.2 + lensGlow * 2.4;
+    this.drlMat.emissiveIntensity = physics.isWrecked ? 0.15 : 1.6 + lensGlow * 1.5;
     this.underglowLight.intensity = physics.isWrecked
       ? 0
       : nightFactor > 0.25
-        ? nightFactor * 3.0 + (physics.isBoosting ? 2.0 : 0)
+        ? ((nightFactor - 0.25) / 0.75) * 3.0 + (physics.isBoosting ? 2.0 : 0)
         : physics.isBoosting
           ? 2.2
           : 0;

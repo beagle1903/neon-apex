@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CITY_CONFIG } from './cityData';
+import { CITY_CONFIG, getBridgeHeight } from './cityData';
 import { POND_WATER_Y, getCanyonRoadCenterZ, sampleSurface } from './worldData';
 
 describe('worldData.sampleSurface', () => {
@@ -10,11 +10,22 @@ describe('worldData.sampleSurface', () => {
     expect(sample.height).toBeCloseTo(CITY_CONFIG.GROUND_Y, 2);
   });
 
-  it('classifies Golden Bay Bridge deck as dry bridge above water', () => {
+  it('classifies Golden Bay Bridge deck as dry bridge with zero-slope smooth endpoints (#45)', () => {
     const sample = sampleSurface(0, -720);
     expect(sample.surface).toBe('bridge');
     expect(sample.waterSurfaceY).toBeNull();
-    expect(sample.height).toBeGreaterThan(CITY_CONFIG.GROUND_Y + 5);
+    expect(sample.height).toBeCloseTo(CITY_CONFIG.BRIDGE_PEAK_Y, 2);
+
+    const startH = getBridgeHeight(0, CITY_CONFIG.BRIDGE_START_Z)!;
+    const startNextH = getBridgeHeight(0, CITY_CONFIG.BRIDGE_START_Z - 1.0)!;
+    const endH = getBridgeHeight(0, CITY_CONFIG.BRIDGE_END_Z)!;
+    const endPrevH = getBridgeHeight(0, CITY_CONFIG.BRIDGE_END_Z + 1.0)!;
+
+    expect(startH).toBeCloseTo(CITY_CONFIG.GROUND_Y, 4);
+    expect(endH).toBeCloseTo(CITY_CONFIG.GROUND_Y, 4);
+    // Cosine-bell arch has dY/dZ = 0 at both endpoints (1m step rises < 0.01m vs ~0.13m with sine arch)
+    expect(Math.abs(startNextH - startH)).toBeLessThan(0.01);
+    expect(Math.abs(endPrevH - endH)).toBeLessThan(0.01);
   });
 
   it('detects Coastal Bay sea with true seabed depth below WATER_Y', () => {

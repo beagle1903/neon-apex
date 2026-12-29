@@ -1,16 +1,18 @@
 import * as THREE from 'three';
-import { createRng, hash2D } from './noise';
+import { createRng, hash2D, smoothstep } from './noise';
 import {
   WORLD_CONFIG,
   GateInfo,
   RampInfo,
   getBiomeValue,
+  getCanyonRoadCenterZ,
+  getCanyonRoadSlopeZ,
   getChunkGate,
   getChunkRamp,
   getRoadCenterX,
   getRoadSignedDistance,
+  getRoadSlopeX,
   getTerrainHeight,
-  isOnCanyonHighwayCorridor,
 } from './worldData';
 import {
   BuildingBox,
@@ -23,6 +25,7 @@ import {
 import { FacadeMaterialSet, createBuildingFacadeMaterials } from './windowTexture';
 import { createBillboardMaterials, createHelipadMaterial } from './billboardTextures';
 import { SignalColor, getPhaseSignals } from './trafficLights';
+import { applyRoadWeatherResponse, getRoadTextureSet } from './roadTextures';
 
 export type PropKind = 'tree' | 'rock' | 'cactus';
 
@@ -51,6 +54,9 @@ interface CityChunkBatchData {
   neons: Array<{ mat: THREE.Matrix4; color: number }>;
   helipads: THREE.Matrix4[];
   billboardsByMat: Map<number, THREE.Matrix4[]>;
+  cityRoadStraights: THREE.Matrix4[];
+  cityIntersections: THREE.Matrix4[];
+  curbs: THREE.Matrix4[];
   yellowStripes: THREE.Matrix4[];
   whiteStripes: THREE.Matrix4[];
   lampPoles: THREE.Matrix4[];
@@ -143,8 +149,20 @@ export class ChunkManager {
   private readonly bushGeo: THREE.DodecahedronGeometry;
   private readonly bushMat: THREE.MeshStandardMaterial;
   private readonly roadStripeGeo: THREE.PlaneGeometry;
+  private readonly cityRoadStraightGeo: THREE.PlaneGeometry;
+  private readonly cityRoadIntersectionGeo: THREE.PlaneGeometry;
+  private readonly cityRoadMat: THREE.MeshStandardMaterial;
+  private readonly cityIntersectionMat: THREE.MeshStandardMaterial;
+  private readonly highwayRoadMat: THREE.MeshStandardMaterial;
+  private readonly curbMat: THREE.MeshStandardMaterial;
   private readonly yellowStripeMat: THREE.MeshStandardMaterial;
   private readonly whiteStripeMat: THREE.MeshStandardMaterial;
+  private readonly baseWhiteColor = new THREE.Color(0xffffff);
+  private readonly baseCurbColor = new THREE.Color(0x8e98a6);
+  private readonly baseWhiteStripeColor = new THREE.Color(0xe2e8f0);
+  private readonly baseYellowStripeColor = new THREE.Color(0xfacc15);
+  private lastWeatherWetness = -1;
+  private lastWeatherSnow = -1;
 
   // Multi-tier trees, cacti & natural props
   private readonly trunkGeo: THREE.CylinderGeometry;
@@ -266,16 +284,94 @@ export class ChunkManager {
       flatShading: true,
     });
 
-    // Crisp painted road lane markings (replaces blurry vertex-colored stripes)
+    // High-resolution procedural textured city avenues, intersections, curbs & wilderness highways
+    const roadTex = getRoadTextureSet();
+    const straightLen = CITY_CONFIG.BLOCK_PITCH - CITY_CONFIG.ROAD_WIDTH;
+    this.cityRoadStraightGeo = new THREE.PlaneGeometry(CITY_CONFIG.ROAD_WIDTH, straightLen);
+    this.cityRoadStraightGeo.rotateX(-Math.PI / 2);
+
+    this.cityRoadIntersectionGeo = new THREE.PlaneGeometry(
+      CITY_CONFIG.ROAD_WIDTH,
+      CITY_CONFIG.ROAD_WIDTH
+    );
+    this.cityRoadIntersectionGeo.rotateX(-Math.PI / 2);
+
+    this.cityRoadMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      ...(roadTex
+        ? {
+            map: roadTex.cityAvenue.map,
+            bumpMap: roadTex.cityAvenue.bumpMap,
+            roughnessMap: roadTex.cityAvenue.roughnessMap,
+          }
+        : { color: 0x262d37 }),
+      bumpScale: 0.055,
+      roughness: 0.86,
+      metalness: 0.04,
+      envMapIntensity: 0.65,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+
+    this.cityIntersectionMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      ...(roadTex
+        ? {
+            map: roadTex.cityIntersection.map,
+            bumpMap: roadTex.cityIntersection.bumpMap,
+            roughnessMap: roadTex.cityIntersection.roughnessMap,
+          }
+        : { color: 0x242b35 }),
+      bumpScale: 0.055,
+      roughness: 0.86,
+      metalness: 0.04,
+      envMapIntensity: 0.65,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+
+    this.highwayRoadMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      ...(roadTex
+        ? {
+            map: roadTex.highway.map,
+            bumpMap: roadTex.highway.bumpMap,
+            roughnessMap: roadTex.highway.roughnessMap,
+          }
+        : { color: 0x29303a }),
+      bumpScale: 0.055,
+      roughness: 0.86,
+      metalness: 0.04,
+      envMapIntensity: 0.65,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+
+    this.curbMat = new THREE.MeshStandardMaterial({
+      color: 0x8e98a6,
+      roughness: 0.88,
+      metalness: 0.05,
+    });
+
+    // Crisp painted crosswalks & stop bars
     this.roadStripeGeo = new THREE.PlaneGeometry(1, 1);
     this.roadStripeGeo.rotateX(-Math.PI / 2);
     this.yellowStripeMat = new THREE.MeshStandardMaterial({
       color: 0xfacc15,
       roughness: 0.6,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     this.whiteStripeMat = new THREE.MeshStandardMaterial({
       color: 0xe2e8f0,
       roughness: 0.6,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
 
     // Multi-tier pine trees (supports per-instance color tinting!)
@@ -366,6 +462,8 @@ export class ChunkManager {
       this.planterGeo,
       this.bushGeo,
       this.roadStripeGeo,
+      this.cityRoadStraightGeo,
+      this.cityRoadIntersectionGeo,
       this.trunkGeo,
       this.foliageLowerGeo,
       this.foliageUpperGeo,
@@ -439,7 +537,30 @@ export class ChunkManager {
     }
   }
 
-  update(playerX: number, playerZ: number, time: number, nightFactor: number): void {
+  getWeatherMaterialState(): {
+    cityRoadRoughness: number;
+    cityRoadMetalness: number;
+    cityRoadEnvMapIntensity: number;
+    highwayRoughness: number;
+    terrainRoughness: number;
+  } {
+    return {
+      cityRoadRoughness: this.cityRoadMat.roughness,
+      cityRoadMetalness: this.cityRoadMat.metalness,
+      cityRoadEnvMapIntensity: this.cityRoadMat.envMapIntensity,
+      highwayRoughness: this.highwayRoadMat.roughness,
+      terrainRoughness: this.terrainMat.roughness,
+    };
+  }
+
+  update(
+    playerX: number,
+    playerZ: number,
+    time: number,
+    nightFactor: number,
+    wetness = 0,
+    snowFactor = 0
+  ): void {
     const cx = Math.floor(playerX / WORLD_CONFIG.CHUNK_SIZE);
     const cz = Math.floor(playerZ / WORLD_CONFIG.CHUNK_SIZE);
     const r = this.viewRadius;
@@ -507,6 +628,55 @@ export class ChunkManager {
 
     this.gateMatActive.emissiveIntensity = 1.15 + Math.sin(time * 4) * 0.35;
     this.beaconMat.color.setHex(Math.sin(time * 3.4) > 0.2 ? 0xff2a2a : 0x550808);
+
+    this.applyWeatherMaterials(wetness, snowFactor);
+  }
+
+  private applyWeatherMaterials(wetness: number, snowFactor: number): void {
+    if (
+      Math.abs(wetness - this.lastWeatherWetness) < 0.004 &&
+      Math.abs(snowFactor - this.lastWeatherSnow) < 0.004
+    ) {
+      return;
+    }
+    this.lastWeatherWetness = wetness;
+    this.lastWeatherSnow = snowFactor;
+
+    const w = Math.max(0, Math.min(1, wetness));
+    const s = Math.max(0, Math.min(1, snowFactor));
+    const effWet = w * (1 - s * 0.85);
+
+    applyRoadWeatherResponse(this.cityRoadMat, w, s, this.baseWhiteColor, this.tmpColor);
+    applyRoadWeatherResponse(this.cityIntersectionMat, w, s, this.baseWhiteColor, this.tmpColor);
+    applyRoadWeatherResponse(this.highwayRoadMat, w, s, this.baseWhiteColor, this.tmpColor);
+
+    // Terrain wet darkening / specular sheen & Alpine snow frost
+    this.tmpColor.copy(this.baseWhiteColor);
+    if (effWet > 0.001) {
+      this.tmpColor.multiplyScalar(1 - effWet * 0.16);
+    }
+    if (s > 0.001) {
+      this.tmpColor.r += (0.92 - this.tmpColor.r) * s * 0.32;
+      this.tmpColor.g += (0.96 - this.tmpColor.g) * s * 0.32;
+      this.tmpColor.b += (1.0 - this.tmpColor.b) * s * 0.32;
+    }
+    this.terrainMat.color.copy(this.tmpColor);
+    const terrainWetRough = 0.9 - effWet * 0.42;
+    this.terrainMat.roughness = terrainWetRough + (0.82 - terrainWetRough) * s * 0.85;
+    this.terrainMat.metalness = 0.04 + effWet * 0.09;
+    this.terrainMat.envMapIntensity = 0.5 + effWet * 0.7 + s * 0.15;
+
+    // Curbs & painted crosswalk markings darken subtly when wet and frost in snow
+    this.curbMat.color.copy(this.baseCurbColor).multiplyScalar(1 - effWet * 0.24);
+    if (s > 0.001) {
+      this.curbMat.color.lerp(this.baseWhiteColor, s * 0.45);
+    }
+    this.curbMat.roughness = 0.88 - effWet * 0.45 + s * 0.1;
+
+    this.whiteStripeMat.color.copy(this.baseWhiteStripeColor).multiplyScalar(1 - effWet * 0.14);
+    this.whiteStripeMat.roughness = Math.max(0.18, 0.6 - effWet * 0.38 + s * 0.18);
+    this.yellowStripeMat.color.copy(this.baseYellowStripeColor).multiplyScalar(1 - effWet * 0.14);
+    this.yellowStripeMat.roughness = Math.max(0.18, 0.6 - effWet * 0.38 + s * 0.18);
   }
 
   private syncTrafficSignalColors(time: number, force: boolean): void {
@@ -578,6 +748,9 @@ export class ChunkManager {
     const neons: Array<{ mat: THREE.Matrix4; color: number }> = [];
     const helipads: THREE.Matrix4[] = [];
     const billboardsByMat: THREE.Matrix4[][] = this.billboardMats.map(() => []);
+    const cityRoadStraights: THREE.Matrix4[] = [];
+    const cityIntersections: THREE.Matrix4[] = [];
+    const curbs: THREE.Matrix4[] = [];
     const yellowStripes: THREE.Matrix4[] = [];
     const whiteStripes: THREE.Matrix4[] = [];
     const lampPoles: THREE.Matrix4[] = [];
@@ -610,6 +783,13 @@ export class ChunkManager {
         if (!dst) continue;
         for (let i = 0; i < list.length; i++) dst.push(list[i]);
       }
+      for (let i = 0; i < b.cityRoadStraights.length; i++) {
+        cityRoadStraights.push(b.cityRoadStraights[i]);
+      }
+      for (let i = 0; i < b.cityIntersections.length; i++) {
+        cityIntersections.push(b.cityIntersections[i]);
+      }
+      for (let i = 0; i < b.curbs.length; i++) curbs.push(b.curbs[i]);
       for (let i = 0; i < b.yellowStripes.length; i++) yellowStripes.push(b.yellowStripes[i]);
       for (let i = 0; i < b.whiteStripes.length; i++) whiteStripes.push(b.whiteStripes[i]);
       for (let i = 0; i < b.lampPoles.length; i++) lampPoles.push(b.lampPoles[i]);
@@ -679,8 +859,11 @@ export class ChunkManager {
       addBatch(this.billboardGeo, this.billboardMats[i], billboardsByMat[i]);
     }
 
-    addBatch(this.roadStripeGeo, this.yellowStripeMat, yellowStripes);
-    addBatch(this.roadStripeGeo, this.whiteStripeMat, whiteStripes);
+    addBatch(this.cityRoadStraightGeo, this.cityRoadMat, cityRoadStraights, false, true);
+    addBatch(this.cityRoadIntersectionGeo, this.cityIntersectionMat, cityIntersections, false, true);
+    addBatch(this.unitBoxGeo, this.curbMat, curbs, false, true);
+    addBatch(this.roadStripeGeo, this.yellowStripeMat, yellowStripes, false, true);
+    addBatch(this.roadStripeGeo, this.whiteStripeMat, whiteStripes, false, true);
     addBatch(this.lampPoleGeo, this.lampPoleMat, lampPoles);
     addBatch(this.lampBulbGeo, this.lampBulbMat, lampBulbs);
     addBatch(this.planterGeo, this.planterMat, planters);
@@ -841,17 +1024,9 @@ export class ChunkManager {
         const roadDist = Math.abs(getRoadSignedDistance(wx, wz));
         const biome = getBiomeValue(wx, wz);
         if (roadDist <= WORLD_CONFIG.ROAD_HALF_WIDTH) {
-          const dashCoord = isOnCanyonHighwayCorridor(wx, wz) ? wx : wz;
-          const dash = Math.sin(dashCoord * 0.42) > 0.15;
-          if (roadDist < 0.5 && dash) {
-            color.setHex(0xfacc15);
-          } else if (roadDist > WORLD_CONFIG.ROAD_HALF_WIDTH - 0.7) {
-            color.setHex(0xdbe4ee);
-          } else {
-            color.setHex(0x2b313a);
-          }
+          color.setHex(0x262c35);
         } else if (roadDist <= WORLD_CONFIG.ROAD_HALF_WIDTH + WORLD_CONFIG.SHOULDER_WIDTH) {
-          color.setHex(0x9ca38f);
+          color.setHex(0x888d7c);
         } else if (wy > 42) {
           color.setHex(0xf1f5f9);
         } else if (wy > 26 && biome >= -0.25) {
@@ -930,6 +1105,9 @@ export class ChunkManager {
       neons: [],
       helipads: [],
       billboardsByMat: new Map<number, THREE.Matrix4[]>(),
+      cityRoadStraights: [],
+      cityIntersections: [],
+      curbs: [],
       yellowStripes: [],
       whiteStripes: [],
       lampPoles: [],
@@ -1034,59 +1212,132 @@ export class ChunkManager {
       }
     }
 
-    // Crisp Painted Road Markings along block's N and W avenues
+    // High-resolution Textured City Avenues, Intersections, Curbs & 4-Way Crosswalks/Stop Bars
     const halfRoad = CITY_CONFIG.ROAD_WIDTH * 0.5;
-    const roadY = CITY_CONFIG.GROUND_Y + 0.035;
-    const segLen = size - CITY_CONFIG.ROAD_WIDTH - 4;
+    const roadSurfaceY = CITY_CONFIG.GROUND_Y + 0.028;
+    const markingY = CITY_CONFIG.GROUND_Y + 0.044;
+    const straightLen = size - CITY_CONFIG.ROAD_WIDTH;
+    const isInsideParkInterior = (x: number, z: number) =>
+      x > -66 && x < 66 && z > 94 && z < 226;
 
-    // West avenue (running N-S at x = originX)
-    for (const off of [-0.24, 0.24]) {
-      dummy.position.set(originX + off, roadY, originZ + size * 0.5);
+    const addIntersectionDetail = (ix: number, iz: number) => {
+      if (isInsideParkInterior(ix, iz)) return;
+
+      dummy.position.set(ix, roadSurfaceY, iz);
       dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(0.16, 1, segLen);
+      dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
-      batch.yellowStripes.push(dummy.matrix.clone());
-    }
-    for (const laneOff of [-halfRoad * 0.5, halfRoad * 0.5]) {
-      for (let d = 18; d <= size - 18; d += 11) {
-        dummy.position.set(originX + laneOff, roadY, originZ + d);
+      batch.cityIntersections.push(dummy.matrix.clone());
+
+      // 4-way zebra crosswalks & solid white approach stop bars (skipping sides entering Central Park or leaving city)
+      const cwDist = halfRoad + 1.55;
+      const stopDist = halfRoad + 3.65;
+
+      // South (+Z) and North (-Z) crosswalks & stop bars
+      for (const dirZ of [-1, 1]) {
+        const czCheck = iz + dirZ * (halfRoad + 10);
+        if (
+          isInsideParkInterior(ix, czCheck) ||
+          czCheck < CITY_CONFIG.MIN_Z - 4 ||
+          czCheck > CITY_CONFIG.MAX_Z + 4
+        ) {
+          continue;
+        }
+        for (let bar = -8; bar <= 8; bar += 2.0) {
+          dummy.position.set(ix + bar, markingY, iz + dirZ * cwDist);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(0.72, 1, 2.5);
+          dummy.updateMatrix();
+          batch.whiteStripes.push(dummy.matrix.clone());
+        }
+        // Incoming right-hand traffic stop bar
+        dummy.position.set(ix + dirZ * halfRoad * 0.48, markingY, iz + dirZ * stopDist);
         dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(0.16, 1, 4.2);
+        dummy.scale.set(halfRoad - 1.4, 1, 0.55);
         dummy.updateMatrix();
         batch.whiteStripes.push(dummy.matrix.clone());
       }
-    }
 
-    // North avenue (running E-W at z = originZ)
-    for (const off of [-0.24, 0.24]) {
-      dummy.position.set(originX + size * 0.5, roadY, originZ + off);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(segLen, 1, 0.16);
-      dummy.updateMatrix();
-      batch.yellowStripes.push(dummy.matrix.clone());
-    }
-    for (const laneOff of [-halfRoad * 0.5, halfRoad * 0.5]) {
-      for (let d = 18; d <= size - 18; d += 11) {
-        dummy.position.set(originX + d, roadY, originZ + laneOff);
+      // East (+X) and West (-X) crosswalks & stop bars
+      for (const dirX of [-1, 1]) {
+        const cxCheck = ix + dirX * (halfRoad + 10);
+        if (
+          isInsideParkInterior(cxCheck, iz) ||
+          cxCheck < CITY_CONFIG.MIN_X - 4 ||
+          cxCheck > CITY_CONFIG.MAX_X + 4
+        ) {
+          continue;
+        }
+        for (let bar = -8; bar <= 8; bar += 2.0) {
+          dummy.position.set(ix + dirX * cwDist, markingY, iz + bar);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(2.5, 1, 0.72);
+          dummy.updateMatrix();
+          batch.whiteStripes.push(dummy.matrix.clone());
+        }
+        // Incoming right-hand traffic stop bar
+        dummy.position.set(ix + dirX * stopDist, markingY, iz - dirX * halfRoad * 0.48);
         dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(4.2, 1, 0.16);
+        dummy.scale.set(0.55, 1, halfRoad - 1.4);
         dummy.updateMatrix();
         batch.whiteStripes.push(dummy.matrix.clone());
       }
+    };
+
+    const addNsAvenue = (ax: number, midZ: number) => {
+      if (isInsideParkInterior(ax, midZ)) return;
+      dummy.position.set(ax, roadSurfaceY, midZ);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      batch.cityRoadStraights.push(dummy.matrix.clone());
+    };
+
+    const addEwAvenue = (midX: number, az: number) => {
+      if (isInsideParkInterior(midX, az)) return;
+      dummy.position.set(midX, roadSurfaceY, az);
+      dummy.rotation.set(0, Math.PI / 2, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      batch.cityRoadStraights.push(dummy.matrix.clone());
+    };
+
+    addIntersectionDetail(originX, originZ);
+    addNsAvenue(originX, originZ + size * 0.5);
+    addEwAvenue(originX + size * 0.5, originZ);
+
+    // Complete perimeter avenues & intersections on the East (x=480) and South (z=400) edges of the city
+    const isEastEdge = originX + size === CITY_CONFIG.MAX_X;
+    const isSouthEdge = originZ + size === CITY_CONFIG.MAX_Z;
+    if (isEastEdge) {
+      addIntersectionDetail(originX + size, originZ);
+      addNsAvenue(originX + size, originZ + size * 0.5);
+    }
+    if (isSouthEdge) {
+      addIntersectionDetail(originX, originZ + size);
+      addEwAvenue(originX + size * 0.5, originZ + size);
+    }
+    if (isEastEdge && isSouthEdge) {
+      addIntersectionDetail(originX + size, originZ + size);
     }
 
-    // Crisp zebra crosswalk bars at the intersection (originX, originZ)
-    for (let bar = -8; bar <= 8; bar += 2.2) {
-      dummy.position.set(originX + bar, roadY, originZ + halfRoad + 1.4);
+    // Crisp 3D concrete curbs framing the block's sidewalks (excluding Central Park interior lawn)
+    const curbH = 0.2;
+    const curbW = 0.42;
+    const curbY = CITY_CONFIG.GROUND_Y;
+    const curbSides: Array<[number, number, number, number]> = [
+      [originX + halfRoad + curbW * 0.5, originZ + size * 0.5, curbW, straightLen],
+      [originX + size - halfRoad - curbW * 0.5, originZ + size * 0.5, curbW, straightLen],
+      [originX + size * 0.5, originZ + halfRoad + curbW * 0.5, straightLen, curbW],
+      [originX + size * 0.5, originZ + size - halfRoad - curbW * 0.5, straightLen, curbW],
+    ];
+    for (const [qx, qz, qw, qd] of curbSides) {
+      if (isInsideParkInterior(qx, qz)) continue;
+      dummy.position.set(qx, curbY, qz);
       dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(0.75, 1, 2.8);
+      dummy.scale.set(qw, curbH, qd);
       dummy.updateMatrix();
-      batch.whiteStripes.push(dummy.matrix.clone());
-
-      dummy.position.set(originX + halfRoad + 1.4, roadY, originZ + bar);
-      dummy.scale.set(2.8, 1, 0.75);
-      dummy.updateMatrix();
-      batch.whiteStripes.push(dummy.matrix.clone());
+      batch.curbs.push(dummy.matrix.clone());
     }
 
     const lampOffset = halfRoad + 1.5;
@@ -1373,6 +1624,230 @@ export class ChunkManager {
       for (let i = 0; i < postMatrices.length; i++) posts.setMatrixAt(i, postMatrices[i]);
       group.add(posts);
     }
+
+    // Smooth, high-resolution textured wilderness highway ribbons (Alpine, Canyon, Coastal & Bridge Approach)
+    this.addWildernessHighwayRibbons(group, cx, cz, originX, originZ, size);
+  }
+
+  private addWildernessHighwayRibbons(
+    group: THREE.Group,
+    cx: number,
+    cz: number,
+    originX: number,
+    originZ: number,
+    size: number
+  ): void {
+    // 1. North-South highway intervals within this chunk (excluding Golden Bay Bridge & City interior)
+    const nsIntervals: Array<{ zStart: number; zEnd: number; isBridgeApproach: boolean }> = [];
+    const chunkZ0 = originZ;
+    const chunkZ1 = originZ + size;
+
+    if (chunkZ0 < CITY_CONFIG.BRIDGE_END_Z) {
+      nsIntervals.push({
+        zStart: chunkZ0,
+        zEnd: Math.min(chunkZ1, CITY_CONFIG.BRIDGE_END_Z),
+        isBridgeApproach: false,
+      });
+    }
+    if (chunkZ1 > CITY_CONFIG.BRIDGE_START_Z && chunkZ0 < CITY_CONFIG.MIN_Z) {
+      const s = Math.max(chunkZ0, CITY_CONFIG.BRIDGE_START_Z);
+      const e = Math.min(chunkZ1, CITY_CONFIG.MIN_Z);
+      if (e - s > 0.5) {
+        nsIntervals.push({ zStart: s, zEnd: e, isBridgeApproach: true });
+      }
+    }
+    if (chunkZ1 > CITY_CONFIG.MAX_Z) {
+      nsIntervals.push({
+        zStart: Math.max(chunkZ0, CITY_CONFIG.MAX_Z),
+        zEnd: chunkZ1,
+        isBridgeApproach: false,
+      });
+    }
+
+    for (const seg of nsIntervals) {
+      const zMid = (seg.zStart + seg.zEnd) * 0.5;
+      const ownerCx = Math.floor(getRoadCenterX(zMid) / size);
+      if (ownerCx !== cx) continue;
+
+      if (seg.isBridgeApproach) {
+        // Seamless 4-lane avenue approach linking city waterfront (z=-480) directly into Golden Bay Bridge (z=-500)
+        const approachMesh = this.buildBridgeApproachRibbon(seg.zStart, seg.zEnd);
+        group.add(approachMesh);
+      } else {
+        const mesh = this.buildNsHighwayRibbon(seg.zStart, seg.zEnd);
+        group.add(mesh);
+      }
+    }
+
+    // 2. East-West Red-Rock Canyon highway (x <= CITY_CONFIG.MIN_X)
+    const chunkX0 = originX;
+    const chunkX1 = originX + size;
+    if (chunkX0 < CITY_CONFIG.MIN_X) {
+      const xStart = chunkX0;
+      const xEnd = Math.min(chunkX1, CITY_CONFIG.MIN_X);
+      if (xEnd - xStart > 0.5) {
+        const xMid = (xStart + xEnd) * 0.5;
+        const ownerCz = Math.floor(getCanyonRoadCenterZ(xMid) / size);
+        if (ownerCz === cz) {
+          group.add(this.buildCanyonHighwayRibbon(xStart, xEnd));
+        }
+      }
+    }
+  }
+
+  private buildBridgeApproachRibbon(zStart: number, zEnd: number): THREE.Mesh {
+    // zStart = -500 (bridge start, halfW = 11.5), zEnd = -480 (city edge, halfW = 11.0)
+    const steps = 8;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    const y = CITY_CONFIG.GROUND_Y + 0.028;
+
+    for (let i = 0; i <= steps; i++) {
+      const frac = i / steps;
+      const z = zStart + (zEnd - zStart) * frac;
+      const halfW = CITY_CONFIG.BRIDGE_HALF_WIDTH * (1 - frac) + (CITY_CONFIG.ROAD_WIDTH * 0.5) * frac;
+      const v = (z - zStart) / 19.33;
+
+      positions.push(-halfW, y, z, halfW, y, z);
+      uvs.push(0, v, 1, v);
+
+      if (i < steps) {
+        const row = i * 2;
+        const next = (i + 1) * 2;
+        indices.push(row, next, row + 1);
+        indices.push(row + 1, next, next + 1);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+
+    const mesh = new THREE.Mesh(geo, this.cityRoadMat);
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
+  private buildNsHighwayRibbon(zStart: number, zEnd: number): THREE.Mesh {
+    const steps = Math.max(4, Math.ceil((zEnd - zStart) / 4));
+    const cols = 5;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+
+    for (let i = 0; i <= steps; i++) {
+      const z = zStart + ((zEnd - zStart) * i) / steps;
+      const cx = getRoadCenterX(z);
+      const dxdz = getRoadSlopeX(z);
+      const invLen = 1 / Math.hypot(1, dxdz);
+      // Right (+X) perpendicular to forward (dxdz, 1) so F x R = +Y
+      const rx = invLen;
+      const rz = -dxdz * invLen;
+
+      // Smoothly flare road width where highway meets Golden Bay Bridge (-940) or South City Gate (400)
+      let halfW: number = WORLD_CONFIG.ROAD_HALF_WIDTH;
+      if (z <= CITY_CONFIG.BRIDGE_END_Z && z > CITY_CONFIG.BRIDGE_END_Z - 36) {
+        const blend = 1 - smoothstep(0, 36, CITY_CONFIG.BRIDGE_END_Z - z);
+        halfW = WORLD_CONFIG.ROAD_HALF_WIDTH + (CITY_CONFIG.BRIDGE_HALF_WIDTH - WORLD_CONFIG.ROAD_HALF_WIDTH) * blend;
+      } else if (z >= CITY_CONFIG.MAX_Z && z < CITY_CONFIG.MAX_Z + 36) {
+        const blend = 1 - smoothstep(0, 36, z - CITY_CONFIG.MAX_Z);
+        halfW = WORLD_CONFIG.ROAD_HALF_WIDTH + (CITY_CONFIG.ROAD_WIDTH * 0.5 - WORLD_CONFIG.ROAD_HALF_WIDTH) * blend;
+      }
+
+      const shoulderOuter = halfW + 1.8;
+      const offsets = [-shoulderOuter, -halfW, 0, halfW, shoulderOuter];
+      const uCoords = [0, 0.1, 0.5, 0.9, 1];
+      const yOffsets = [-0.07, 0.06, 0.1, 0.06, -0.07];
+      const v = (z - CITY_CONFIG.BRIDGE_END_Z) / 16;
+
+      for (let c = 0; c < cols; c++) {
+        const px = cx + rx * offsets[c];
+        const pz = z + rz * offsets[c];
+        const py = getTerrainHeight(px, pz) + yOffsets[c];
+        positions.push(px, py, pz);
+        uvs.push(uCoords[c], v);
+      }
+
+      if (i < steps) {
+        const row = i * cols;
+        const next = (i + 1) * cols;
+        for (let c = 0; c < cols - 1; c++) {
+          indices.push(row + c, next + c, row + c + 1);
+          indices.push(row + c + 1, next + c, next + c + 1);
+        }
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+
+    const mesh = new THREE.Mesh(geo, this.highwayRoadMat);
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
+  private buildCanyonHighwayRibbon(xStart: number, xEnd: number): THREE.Mesh {
+    const steps = Math.max(4, Math.ceil((xEnd - xStart) / 4));
+    const cols = 5;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+
+    for (let i = 0; i <= steps; i++) {
+      const x = xStart + ((xEnd - xStart) * i) / steps;
+      const cz = getCanyonRoadCenterZ(x);
+      const dzdx = getCanyonRoadSlopeZ(x);
+      const invLen = 1 / Math.hypot(1, dzdx);
+      // Perpendicular R = (dzdx, -1)/len so F=(1, dzdx) x R = +Y
+      const rx = dzdx * invLen;
+      const rz = -invLen;
+
+      // Smoothly flare into city west avenue width at x = -480
+      let halfW: number = WORLD_CONFIG.ROAD_HALF_WIDTH;
+      if (x <= CITY_CONFIG.MIN_X && x > CITY_CONFIG.MIN_X - 36) {
+        const blend = 1 - smoothstep(0, 36, CITY_CONFIG.MIN_X - x);
+        halfW = WORLD_CONFIG.ROAD_HALF_WIDTH + (CITY_CONFIG.ROAD_WIDTH * 0.5 - WORLD_CONFIG.ROAD_HALF_WIDTH) * blend;
+      }
+
+      const shoulderOuter = halfW + 1.8;
+      const offsets = [-shoulderOuter, -halfW, 0, halfW, shoulderOuter];
+      const uCoords = [0, 0.1, 0.5, 0.9, 1];
+      const yOffsets = [-0.07, 0.06, 0.1, 0.06, -0.07];
+      const v = (CITY_CONFIG.MIN_X - x) / 16;
+
+      for (let c = 0; c < cols; c++) {
+        const px = x + rx * offsets[c];
+        const pz = cz + rz * offsets[c];
+        const py = getTerrainHeight(px, pz) + yOffsets[c];
+        positions.push(px, py, pz);
+        uvs.push(uCoords[c], v);
+      }
+
+      if (i < steps) {
+        const row = i * cols;
+        const next = (i + 1) * cols;
+        for (let c = 0; c < cols - 1; c++) {
+          indices.push(row + c, next + c, row + c + 1);
+          indices.push(row + c + 1, next + c, next + c + 1);
+        }
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+
+    const mesh = new THREE.Mesh(geo, this.highwayRoadMat);
+    mesh.receiveShadow = true;
+    return mesh;
   }
 
   private addMultiTierTrees(

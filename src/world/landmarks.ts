@@ -6,6 +6,7 @@ import {
   getBridgeHeight,
 } from './cityData';
 import { createHighwaySignMaterial } from './billboardTextures';
+import { applyRoadWeatherResponse, getRoadTextureSet } from './roadTextures';
 
 export class LandmarksSystem {
   readonly group = new THREE.Group();
@@ -15,6 +16,11 @@ export class LandmarksSystem {
   private readonly fountainPlume: THREE.Mesh;
   private readonly waterMesh: THREE.Mesh;
   private readonly spireHaloMat: THREE.MeshStandardMaterial;
+  private bridgeDeckMat!: THREE.MeshStandardMaterial;
+  private readonly baseWhiteColor = new THREE.Color(0xffffff);
+  private readonly tmpWeatherColor = new THREE.Color();
+  private lastBridgeWetness = -1;
+  private lastBridgeSnow = -1;
   private readonly checkpointIdleMesh: THREE.InstancedMesh;
   private readonly activeCheckpointRing: THREE.Mesh;
   private readonly activeBeaconBeam: THREE.Mesh;
@@ -152,11 +158,34 @@ export class LandmarksSystem {
       roughness: 0.42,
       metalness: 0.35,
     });
-    const deckMat = new THREE.MeshStandardMaterial({
-      color: 0x262c35,
-      roughness: 0.85,
+    const roadTex = getRoadTextureSet();
+    this.bridgeDeckMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      ...(roadTex
+        ? {
+            map: roadTex.bridgeDeck.map,
+            bumpMap: roadTex.bridgeDeck.bumpMap,
+            roughnessMap: roadTex.bridgeDeck.roughnessMap,
+          }
+        : { color: 0x262d37 }),
+      bumpScale: 0.055,
+      roughness: 0.86,
+      metalness: 0.04,
+      envMapIntensity: 0.65,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
-    const stripeMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+    const girderMat = new THREE.MeshStandardMaterial({
+      color: 0x28323e,
+      roughness: 0.62,
+      metalness: 0.45,
+    });
+    const jointMat = new THREE.MeshStandardMaterial({
+      color: 0x4b5563,
+      roughness: 0.42,
+      metalness: 0.72,
+    });
     const cableMat = new THREE.MeshStandardMaterial({
       color: 0xd94836,
       roughness: 0.35,
@@ -170,63 +199,171 @@ export class LandmarksSystem {
     const hangerGeo = new THREE.CylinderGeometry(0.16, 0.16, 1, 5);
 
     const dummy = new THREE.Object3D();
-    const segs = 44;
+    const segs = 88;
     const len = startZ - endZ;
-    const segLen = len / segs;
 
-    const deckMats: THREE.Matrix4[] = [];
-    const dashMats: THREE.Matrix4[] = [];
-    const railMats: THREE.Matrix4[] = [];
+    // 1. Continuous smooth-normal textured asphalt deck ribbon (eliminates faceted box seams!)
+    const deckPositions: number[] = [];
+    const deckUvs: number[] = [];
+    const deckIndices: number[] = [];
+
+    // 2. Continuous under-deck steel girder skirts & soffit
+    const girderPositions: number[] = [];
+    const girderIndices: number[] = [];
+
+    // 3. Continuous smooth crimson side guardrails (2 extruded barrier ribbons)
+    const railPositions: number[] = [];
+    const railIndices: number[] = [];
+
     const postMats: THREE.Matrix4[] = [];
     const orbMats: THREE.Matrix4[] = [];
     const towerMats: THREE.Matrix4[] = [];
     const hangerMats: THREE.Matrix4[] = [];
 
-    for (let i = 0; i < segs; i++) {
-      const z0 = startZ - i * segLen;
-      const z1 = z0 - segLen;
-      const zm = (z0 + z1) * 0.5;
-      const y0 = getBridgeHeight(0, z0) ?? CITY_CONFIG.GROUND_Y;
-      const y1 = getBridgeHeight(0, z1) ?? CITY_CONFIG.GROUND_Y;
-      const ym = (y0 + y1) * 0.5;
-      const pitch = Math.atan2(y1 - y0, segLen);
-      const actualLen = Math.hypot(segLen, y1 - y0) + 0.15;
+    let arcDist = 0;
+    let prevY = getBridgeHeight(0, startZ) ?? CITY_CONFIG.GROUND_Y;
+    let prevZ: number = startZ;
 
-      dummy.position.set(0, ym - 0.7, zm);
-      dummy.rotation.set(pitch, 0, 0);
-      dummy.scale.set(halfW * 2, 1.4, actualLen);
-      dummy.updateMatrix();
-      deckMats.push(dummy.matrix.clone());
+    const deckLift = 0.028; // Matches city & wilderness road overlay elevation cleanly
+    const deckDepth = 1.45;
+    const railInner = halfW - 0.68;
+    const railOuter = halfW - 0.04;
+    const railHeight = 1.32;
 
-      if (i % 2 === 0) {
-        dummy.position.set(0, ym + 0.04, zm);
-        dummy.rotation.set(pitch, 0, 0);
-        dummy.scale.set(0.45, 0.08, actualLen * 0.55);
-        dummy.updateMatrix();
-        dashMats.push(dummy.matrix.clone());
+    for (let i = 0; i <= segs; i++) {
+      const z = startZ - (i / segs) * len;
+      const y = getBridgeHeight(0, z) ?? CITY_CONFIG.GROUND_Y;
+      if (i > 0) {
+        arcDist += Math.hypot(z - prevZ, y - prevY);
+      }
+      prevY = y;
+      prevZ = z;
+
+      const v = arcDist / 18;
+      // Top asphalt ribbon row (2 verts: left -halfW, right +halfW)
+      // Z decreases with i (going North), so F = (0, dy, -dz), R = (+1, 0, 0). R x F = +Y!
+      deckPositions.push(-halfW, y + deckLift, z, halfW, y + deckLift, z);
+      deckUvs.push(0, v, 1, v);
+
+      if (i < segs) {
+        const row = i * 2;
+        const next = (i + 1) * 2;
+        // (left_i, right_i, left_next) -> edge1=+X, edge2=-Z -> +X x -Z = +Y (upward!)
+        deckIndices.push(row, row + 1, next);
+        deckIndices.push(row + 1, next + 1, next);
       }
 
-      for (const side of [-1, 1]) {
-        dummy.position.set(side * (halfW - 0.35), ym + 0.65, zm);
-        dummy.rotation.set(pitch, 0, 0);
-        dummy.scale.set(0.65, 1.35, actualLen);
-        dummy.updateMatrix();
-        railMats.push(dummy.matrix.clone());
+      // Under-deck box girder skirts (left outer face, right outer face, bottom soffit)
+      // 4 verts per row: 0=leftTop, 1=leftBot, 2=rightBot, 3=rightTop
+      const topY = y + deckLift - 0.01;
+      const botY = y - deckDepth;
+      girderPositions.push(
+        -halfW, topY, z,
+        -halfW, botY, z,
+        halfW, botY, z,
+        halfW, topY, z
+      );
+      if (i < segs) {
+        const r0 = i * 4;
+        const r1 = (i + 1) * 4;
+        // Left face (-X normal)
+        girderIndices.push(r0, r1, r0 + 1, r0 + 1, r1, r1 + 1);
+        // Bottom soffit (-Y normal)
+        girderIndices.push(r0 + 1, r1 + 1, r0 + 2, r0 + 2, r1 + 1, r1 + 2);
+        // Right face (+X normal)
+        girderIndices.push(r0 + 2, r1 + 2, r0 + 3, r0 + 3, r1 + 2, r1 + 3);
+      }
 
-        // Glowing deck lamps every 4 segments along the bridge
-        if (i % 4 === 2) {
-          dummy.position.set(side * (halfW - 0.5), ym + 2.6, zm);
+      // Continuous side guardrails (8 verts per row: 4 for left rail, 4 for right rail)
+      const rBot = y + deckLift - 0.02;
+      const rTop = y + railHeight;
+      // Left rail cross-section: outerBot, outerTop, innerTop, innerBot
+      railPositions.push(
+        -railOuter, rBot, z,
+        -railOuter, rTop, z,
+        -railInner, rTop, z,
+        -railInner, rBot, z,
+        // Right rail cross-section: innerBot, innerTop, outerTop, outerBot
+        railInner, rBot, z,
+        railInner, rTop, z,
+        railOuter, rTop, z,
+        railOuter, rBot, z
+      );
+      if (i < segs) {
+        const b0 = i * 8;
+        const b1 = (i + 1) * 8;
+        for (const railOff of [0, 4]) {
+          const p0 = b0 + railOff;
+          const p1 = b1 + railOff;
+          // Outer/Inner/Top 3 faces
+          railIndices.push(p0, p0 + 1, p1, p0 + 1, p1 + 1, p1);
+          railIndices.push(p0 + 1, p0 + 2, p1 + 1, p0 + 2, p1 + 2, p1 + 1);
+          railIndices.push(p0 + 2, p0 + 3, p1 + 2, p0 + 3, p1 + 3, p1 + 2);
+        }
+      }
+
+      // Glowing deck lamps every 8 segments along the smooth bridge
+      if (i > 0 && i < segs && i % 8 === 4) {
+        for (const side of [-1, 1]) {
+          dummy.position.set(side * (halfW - 0.5), y + 2.6, z);
           dummy.rotation.set(0, 0, 0);
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
           postMats.push(dummy.matrix.clone());
 
-          dummy.position.set(side * (halfW - 0.9), ym + 4.9, zm);
+          dummy.position.set(side * (halfW - 0.9), y + 4.9, z);
           dummy.updateMatrix();
           orbMats.push(dummy.matrix.clone());
         }
       }
     }
+
+    const deckGeo = new THREE.BufferGeometry();
+    deckGeo.setAttribute('position', new THREE.Float32BufferAttribute(deckPositions, 3));
+    deckGeo.setAttribute('uv', new THREE.Float32BufferAttribute(deckUvs, 2));
+    deckGeo.setIndex(deckIndices);
+    deckGeo.computeVertexNormals();
+    const deckMesh = new THREE.Mesh(deckGeo, this.bridgeDeckMat);
+    deckMesh.receiveShadow = true;
+    bridgeGroup.add(deckMesh);
+
+    const girderGeo = new THREE.BufferGeometry();
+    girderGeo.setAttribute('position', new THREE.Float32BufferAttribute(girderPositions, 3));
+    girderGeo.setIndex(girderIndices);
+    girderGeo.computeVertexNormals();
+    bridgeGroup.add(new THREE.Mesh(girderGeo, girderMat));
+
+    // Cap both ends of the crimson guardrails so ends at z=-500 and z=-940 render solid
+    for (const railOff of [0, 4]) {
+      const s0 = railOff; // i = 0 (+Z cap)
+      railIndices.push(s0, s0 + 3, s0 + 2, s0, s0 + 2, s0 + 1);
+      const e0 = segs * 8 + railOff; // i = segs (-Z cap)
+      railIndices.push(e0, e0 + 2, e0 + 3, e0, e0 + 1, e0 + 2);
+    }
+
+    const railGeo = new THREE.BufferGeometry();
+    railGeo.setAttribute('position', new THREE.Float32BufferAttribute(railPositions, 3));
+    railGeo.setIndex(railIndices);
+    railGeo.computeVertexNormals();
+    const railMesh = new THREE.Mesh(railGeo, crimsonMat);
+    railMesh.castShadow = true;
+    railMesh.receiveShadow = true;
+    bridgeGroup.add(railMesh);
+
+    // Steel expansion-joint threshold plates at both ends (z = -500 and z = -940)
+    const jointGeo = new THREE.BoxGeometry(halfW * 2, 0.05, 0.9);
+    const jointMesh = new THREE.InstancedMesh(jointGeo, jointMat, 2);
+    jointMesh.receiveShadow = true;
+    for (let j = 0; j < 2; j++) {
+      const jz = j === 0 ? startZ : endZ;
+      dummy.position.set(0, CITY_CONFIG.GROUND_Y + deckLift + 0.015, jz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      jointMesh.setMatrixAt(j, dummy.matrix);
+    }
+    jointMesh.instanceMatrix.needsUpdate = true;
+    bridgeGroup.add(jointMesh);
 
     const towerZs = [-620, -820];
     const towerTopY = 104;
@@ -298,9 +435,6 @@ export class LandmarksSystem {
       bridgeGroup.add(mesh);
     };
 
-    addInstanced(unitBox, deckMat, deckMats, false, true);
-    addInstanced(unitBox, stripeMat, dashMats);
-    addInstanced(unitBox, crimsonMat, railMats);
     addInstanced(postGeo, crimsonMat, postMats);
     addInstanced(orbGeo, lampMat, orbMats);
     addInstanced(unitBox, crimsonMat, towerMats, true, false);
@@ -744,7 +878,26 @@ export class LandmarksSystem {
     return { idleMesh, activeRing, beam };
   }
 
-  update(dt: number, time: number, nextCheckpointIdx: number, nightFactor: number): void {
+  getBridgeMaterialState(): {
+    roughness: number;
+    metalness: number;
+    envMapIntensity: number;
+  } {
+    return {
+      roughness: this.bridgeDeckMat.roughness,
+      metalness: this.bridgeDeckMat.metalness,
+      envMapIntensity: this.bridgeDeckMat.envMapIntensity,
+    };
+  }
+
+  update(
+    dt: number,
+    time: number,
+    nextCheckpointIdx: number,
+    nightFactor: number,
+    wetness = 0,
+    snowFactor = 0
+  ): void {
     this.ferrisWheelRim.rotation.z += dt * 0.22;
     this.lighthouseBeam.rotation.y += dt * 0.65;
 
@@ -756,6 +909,21 @@ export class LandmarksSystem {
 
     this.spireHaloMat.emissiveIntensity = 1.1 + nightFactor * 1.8 + Math.sin(time * 2.5) * 0.3;
     this.checkpointMatActive.emissiveIntensity = 1.5 + Math.sin(time * 5.5) * 0.55;
+
+    if (
+      Math.abs(wetness - this.lastBridgeWetness) >= 0.004 ||
+      Math.abs(snowFactor - this.lastBridgeSnow) >= 0.004
+    ) {
+      this.lastBridgeWetness = wetness;
+      this.lastBridgeSnow = snowFactor;
+      applyRoadWeatherResponse(
+        this.bridgeDeckMat,
+        wetness,
+        snowFactor,
+        this.baseWhiteColor,
+        this.tmpWeatherColor
+      );
+    }
 
     if (nextCheckpointIdx !== this.lastActiveCheckpointIdx) {
       this.lastActiveCheckpointIdx = nextCheckpointIdx;

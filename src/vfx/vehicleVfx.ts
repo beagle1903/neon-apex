@@ -60,7 +60,7 @@ export class VehicleVfxController {
       );
 
       if (severe && Math.random() < (car.isWrecked ? 0.85 : 0.45)) {
-        particles.spawnPuff(
+        particles.spawnEmissive(
           hoodX + (Math.random() - 0.5) * 0.4,
           hoodY + 0.1,
           hoodZ + (Math.random() - 0.5) * 0.4,
@@ -68,9 +68,11 @@ export class VehicleVfxController {
           2.6 + Math.random() * 1.6,
           (Math.random() - 0.5) * 1.5,
           Math.random() < 0.5 ? 0xf97316 : 0xfacc15,
-          0.3,
-          0.9,
-          0.45
+          0.32,
+          0.95,
+          0.45,
+          1.35,
+          2.4
         );
       }
     }
@@ -204,17 +206,19 @@ export class VehicleVfxController {
 
       if (car.isBoosting) {
         const fwd = car.getForward(this.tmpForward);
-        particles.spawnPuff(
+        particles.spawnEmissive(
           car.position.x - fwd.x * 2.2,
           car.position.y - 0.05,
           car.position.z - fwd.z * 2.2,
-          -fwd.x * 6 + (Math.random() - 0.5) * 2,
-          0.3,
-          -fwd.z * 6 + (Math.random() - 0.5) * 2,
-          0x38bdf8,
-          0.22,
-          0.55,
-          0.24
+          -fwd.x * 7.5 + (Math.random() - 0.5) * 1.8,
+          0.35,
+          -fwd.z * 7.5 + (Math.random() - 0.5) * 1.8,
+          Math.random() < 0.35 ? 0xe0f2fe : 0x38bdf8,
+          0.26,
+          0.62,
+          0.24,
+          1.3,
+          0.4
         );
       }
     }
@@ -238,39 +242,60 @@ export class VehicleVfxController {
   ): void {
     const sparkCount = Math.max(
       2,
-      Math.round(Math.min(14, 5 + Math.round(impact * 10)) * densityScale)
+      Math.round(Math.min(16, 6 + Math.round(impact * 10)) * densityScale)
     );
     for (let i = 0; i < sparkCount; i++) {
-      particles.spawnPuff(
+      particles.spawnEmissive(
         car.position.x,
         car.position.y + 0.15,
         car.position.z,
-        (Math.random() - 0.5) * 11,
-        2.2 + Math.random() * 4.5,
-        (Math.random() - 0.5) * 11,
+        (Math.random() - 0.5) * 13,
+        2.6 + Math.random() * 5.2,
+        (Math.random() - 0.5) * 13,
         i % 2 === 0 ? 0xf59e0b : 0xfef08a,
-        0.18,
+        0.2,
         0.38,
-        0.34
+        0.36 + Math.random() * 0.16,
+        1.5,
+        -11.5
       );
     }
   }
 
   spawnWreckFireball(car: CarPhysics, particles: ParticleSystem): void {
-    for (let i = 0; i < 18; i++) {
-      const isFire = i < 8;
-      particles.spawnPuff(
-        car.position.x + (Math.random() - 0.5) * 1.4,
-        car.position.y + 0.35,
-        car.position.z + (Math.random() - 0.5) * 1.4,
-        (Math.random() - 0.5) * 7,
-        2.5 + Math.random() * 5,
-        (Math.random() - 0.5) * 7,
-        isFire ? 0xf97316 : 0x1f2937,
-        isFire ? 0.55 : 0.7,
-        isFire ? 1.6 : 2.6,
-        isFire ? 0.55 : 1.15
-      );
+    for (let i = 0; i < 20; i++) {
+      const isFire = i < 10;
+      if (isFire) {
+        particles.spawnEmissive(
+          car.position.x + (Math.random() - 0.5) * 1.4,
+          car.position.y + 0.35,
+          car.position.z + (Math.random() - 0.5) * 1.4,
+          (Math.random() - 0.5) * 6.5,
+          2.8 + Math.random() * 4.8,
+          (Math.random() - 0.5) * 6.5,
+          i % 3 === 0 ? 0xfef08a : 0xf97316,
+          0.58,
+          1.7,
+          0.58,
+          1.45,
+          2.2
+        );
+      } else {
+        particles.spawnPuff(
+          car.position.x + (Math.random() - 0.5) * 1.4,
+          car.position.y + 0.35,
+          car.position.z + (Math.random() - 0.5) * 1.4,
+          (Math.random() - 0.5) * 6.5,
+          2.5 + Math.random() * 5,
+          (Math.random() - 0.5) * 6.5,
+          0x1f2937,
+          0.7,
+          2.6,
+          1.15,
+          0.72,
+          1.2
+        );
+      }
     }
   }
 }
