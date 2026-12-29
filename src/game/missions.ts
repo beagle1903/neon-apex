@@ -227,22 +227,24 @@ export function calculateMissionPayout(
   return Math.round(base * integrityRatio);
 }
 
-interface StartPadVisual {
+interface StartPadPlacement {
   mission: MissionDefinition;
-  root: THREE.Group;
-  outerRing: THREE.Mesh;
-  innerRing: THREE.Mesh;
-  beam: THREE.Mesh;
-  outerMat: THREE.MeshBasicMaterial;
-  innerMat: THREE.MeshBasicMaterial;
-  beamMat: THREE.MeshBasicMaterial;
+  x: number;
+  y: number;
+  z: number;
 }
 
 export class MissionSystem {
   readonly group = new THREE.Group();
 
   private readonly startPadsGroup = new THREE.Group();
-  private readonly startPadVisuals: StartPadVisual[] = [];
+  private readonly startPadPlacements: StartPadPlacement[] = [];
+  private startOuterMesh!: THREE.InstancedMesh;
+  private startInnerMesh!: THREE.InstancedMesh;
+  private startBeamMesh!: THREE.InstancedMesh;
+  private startBeamMat!: THREE.MeshBasicMaterial;
+  private readonly padDummy = new THREE.Object3D();
+  private readonly padColor = new THREE.Color();
 
   private readonly destGroup = new THREE.Group();
   private readonly destBeamMat: THREE.MeshBasicMaterial;
@@ -270,7 +272,31 @@ export class MissionSystem {
   private readonly startTriggerRadius = 9.5;
   private readonly finishTriggerRadius = 13.5;
 
+  private readonly activeTargetScratch = { x: 0, z: 0, fragile: false, urgent: false };
+  private readonly activeOverlayScratch: MinimapMissionOverlay;
+  private readonly idleStartPadsScratch: Array<{
+    x: number;
+    z: number;
+    fragile: boolean;
+    completed: boolean;
+  }>;
+  private readonly idleOverlayScratch: MinimapMissionOverlay;
+
   constructor(private readonly storageKey = MISSION_STORAGE_KEY) {
+    this.activeOverlayScratch = {
+      activeTarget: this.activeTargetScratch,
+      startPads: [],
+    };
+    this.idleStartPadsScratch = MISSION_CATALOG.map((m) => ({
+      x: m.startX,
+      z: m.startZ,
+      fragile: m.fragile,
+      completed: false,
+    }));
+    this.idleOverlayScratch = {
+      activeTarget: null,
+      startPads: this.idleStartPadsScratch,
+    };
     this.group.add(this.startPadsGroup);
     this.loadRecords();
     this.buildStartPads();
@@ -349,71 +375,81 @@ export class MissionSystem {
 
   private buildStartPads(): void {
     const outerGeo = new THREE.RingGeometry(5.1, 6.6, 28);
+    outerGeo.rotateX(-Math.PI / 2);
     const innerGeo = new THREE.RingGeometry(3.1, 3.8, 6);
+    innerGeo.rotateX(-Math.PI / 2);
     const beamGeo = new THREE.CylinderGeometry(4.4, 5.4, 5.2, 20, 1, true);
+    beamGeo.translate(0, 2.6, 0);
 
-    for (const mission of MISSION_CATALOG) {
-      const root = new THREE.Group();
-      const y = sampleSurface(mission.startX, mission.startZ).height;
-      root.position.set(mission.startX, y + 0.16, mission.startZ);
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+    });
+    const innerMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+    });
+    this.startBeamMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.2,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
 
-      const outerMat = new THREE.MeshBasicMaterial({
-        color: mission.accentHex,
-        transparent: true,
-        opacity: 0.85,
-        side: THREE.DoubleSide,
-      });
-      const outerRing = new THREE.Mesh(outerGeo, outerMat);
-      outerRing.rotation.x = -Math.PI / 2;
-      root.add(outerRing);
-
-      const innerMat = new THREE.MeshBasicMaterial({
-        color: mission.fragile ? 0xfef08a : 0xe0f2fe,
-        transparent: true,
-        opacity: 0.72,
-        side: THREE.DoubleSide,
-      });
-      const innerRing = new THREE.Mesh(innerGeo, innerMat);
-      innerRing.rotation.x = -Math.PI / 2;
-      innerRing.position.y = 0.04;
-      root.add(innerRing);
-
-      const beamMat = new THREE.MeshBasicMaterial({
-        color: mission.accentHex,
-        transparent: true,
-        opacity: 0.2,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      });
-      const beam = new THREE.Mesh(beamGeo, beamMat);
-      beam.position.y = 2.6;
-      root.add(beam);
-
-      this.startPadsGroup.add(root);
-      this.startPadVisuals.push({
-        mission,
-        root,
-        outerRing,
-        innerRing,
-        beam,
-        outerMat,
-        innerMat,
-        beamMat,
-      });
+    const count = MISSION_CATALOG.length;
+    this.startOuterMesh = new THREE.InstancedMesh(outerGeo, outerMat, count);
+    this.startInnerMesh = new THREE.InstancedMesh(innerGeo, innerMat, count);
+    this.startBeamMesh = new THREE.InstancedMesh(beamGeo, this.startBeamMat, count);
+    for (const m of [this.startOuterMesh, this.startInnerMesh, this.startBeamMesh]) {
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.frustumCulled = false;
+      this.startPadsGroup.add(m);
     }
+
+    for (let i = 0; i < count; i++) {
+      const mission = MISSION_CATALOG[i];
+      const y = sampleSurface(mission.startX, mission.startZ).height + 0.16;
+      this.startPadPlacements.push({ mission, x: mission.startX, y, z: mission.startZ });
+
+      this.padDummy.position.set(mission.startX, y, mission.startZ);
+      this.padDummy.rotation.set(0, 0, 0);
+      this.padDummy.scale.set(1, 1, 1);
+      this.padDummy.updateMatrix();
+      this.startOuterMesh.setMatrixAt(i, this.padDummy.matrix);
+      this.startBeamMesh.setMatrixAt(i, this.padDummy.matrix);
+
+      this.padDummy.position.set(mission.startX, y + 0.04, mission.startZ);
+      this.padDummy.updateMatrix();
+      this.startInnerMesh.setMatrixAt(i, this.padDummy.matrix);
+    }
+    this.startOuterMesh.instanceMatrix.needsUpdate = true;
+    this.startInnerMesh.instanceMatrix.needsUpdate = true;
+    this.startBeamMesh.instanceMatrix.needsUpdate = true;
+
     this.refreshStartPadColors();
   }
 
   private refreshStartPadColors(): void {
-    for (const pad of this.startPadVisuals) {
-      const rec = this.records.get(pad.mission.id);
+    for (let i = 0; i < this.startPadPlacements.length; i++) {
+      const mission = this.startPadPlacements[i].mission;
+      const rec = this.records.get(mission.id);
       const completed = !!rec && rec.bestMedal !== 'none';
-      const baseColor = pad.mission.fragile ? 0xf59e0b : 0x38bdf8;
-      pad.outerMat.color.setHex(completed ? 0x22c55e : baseColor);
-      pad.beamMat.color.setHex(completed ? 0x22c55e : baseColor);
-      pad.innerMat.color.setHex(pad.mission.fragile ? 0xfef08a : 0xe0f2fe);
+      const baseColor = mission.fragile ? 0xf59e0b : 0x38bdf8;
+      this.padColor.setHex(completed ? 0x22c55e : baseColor);
+      this.startOuterMesh.setColorAt(i, this.padColor);
+      this.startBeamMesh.setColorAt(i, this.padColor);
+      this.padColor.setHex(mission.fragile ? 0xfef08a : 0xe0f2fe);
+      this.startInnerMesh.setColorAt(i, this.padColor);
     }
+    if (this.startOuterMesh.instanceColor) this.startOuterMesh.instanceColor.needsUpdate = true;
+    if (this.startBeamMesh.instanceColor) this.startBeamMesh.instanceColor.needsUpdate = true;
+    if (this.startInnerMesh.instanceColor) this.startInnerMesh.instanceColor.needsUpdate = true;
   }
 
   getCatalog(): readonly MissionDefinition[] {
@@ -620,13 +656,26 @@ export class MissionSystem {
         return events;
       }
     } else {
-      // Animate glowing start pads and check world start triggers when idle
+      // Animate batched glowing start pads and check world start triggers when idle
       const pulse = 1 + Math.sin(elapsedTotal * 3.4) * 0.07;
-      for (const pad of this.startPadVisuals) {
-        pad.outerRing.scale.set(pulse, pulse, 1);
-        pad.innerRing.rotation.z = elapsedTotal * 1.1;
-        pad.beamMat.opacity = 0.16 + Math.sin(elapsedTotal * 3.4) * 0.05;
+      this.startBeamMat.opacity = 0.16 + Math.sin(elapsedTotal * 3.4) * 0.05;
+      const d = this.padDummy;
+      for (let i = 0; i < this.startPadPlacements.length; i++) {
+        const pad = this.startPadPlacements[i];
+        d.position.set(pad.x, pad.y, pad.z);
+        d.rotation.set(0, 0, 0);
+        d.scale.set(pulse, 1, pulse);
+        d.updateMatrix();
+        this.startOuterMesh.setMatrixAt(i, d.matrix);
+
+        d.position.set(pad.x, pad.y + 0.04, pad.z);
+        d.rotation.set(0, elapsedTotal * 1.1, 0);
+        d.scale.set(1, 1, 1);
+        d.updateMatrix();
+        this.startInnerMesh.setMatrixAt(i, d.matrix);
       }
+      this.startOuterMesh.instanceMatrix.needsUpdate = true;
+      this.startInnerMesh.instanceMatrix.needsUpdate = true;
 
       if (this.state === 'idle') {
         for (const mission of MISSION_CATALOG) {
@@ -700,29 +749,19 @@ export class MissionSystem {
 
   getMinimapOverlay(): MinimapMissionOverlay {
     if (this.state === 'active' && this.activeMission) {
-      return {
-        activeTarget: {
-          x: this.activeMission.endX,
-          z: this.activeMission.endZ,
-          fragile: this.activeMission.fragile,
-          urgent: this.remainingSec <= 10,
-        },
-        startPads: [],
-      };
+      const target = this.activeTargetScratch;
+      target.x = this.activeMission.endX;
+      target.z = this.activeMission.endZ;
+      target.fragile = this.activeMission.fragile;
+      target.urgent = this.remainingSec <= 10;
+      return this.activeOverlayScratch;
     }
 
-    return {
-      activeTarget: null,
-      startPads: MISSION_CATALOG.map((m) => {
-        const rec = this.records.get(m.id);
-        return {
-          x: m.startX,
-          z: m.startZ,
-          fragile: m.fragile,
-          completed: !!rec && rec.bestMedal !== 'none',
-        };
-      }),
-    };
+    for (let i = 0; i < MISSION_CATALOG.length; i++) {
+      const rec = this.records.get(MISSION_CATALOG[i].id);
+      this.idleStartPadsScratch[i].completed = !!rec && rec.bestMedal !== 'none';
+    }
+    return this.idleOverlayScratch;
   }
 
   private completeActiveMission(): MissionOutcome {

@@ -11,6 +11,9 @@ if (!canvas) {
 const input = new Input();
 const game = new DrivingGame(canvas, input);
 
+(window as unknown as { __NEON_APEX_STATS__?: () => ReturnType<DrivingGame['getRenderStats']> }).__NEON_APEX_STATS__ =
+  () => game.getRenderStats();
+
 function resize() {
   game.resize(window.innerWidth, window.innerHeight);
 }

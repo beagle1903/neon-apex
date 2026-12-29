@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   CITY_CIRCUIT_CHECKPOINTS,
   CITY_CONFIG,
@@ -14,10 +15,13 @@ export class LandmarksSystem {
   private readonly fountainPlume: THREE.Mesh;
   private readonly waterMesh: THREE.Mesh;
   private readonly spireHaloMat: THREE.MeshStandardMaterial;
-  private readonly checkpointRings: THREE.Mesh[] = [];
+  private readonly checkpointIdleMesh: THREE.InstancedMesh;
+  private readonly activeCheckpointRing: THREE.Mesh;
   private readonly activeBeaconBeam: THREE.Mesh;
   private readonly checkpointMatActive: THREE.MeshStandardMaterial;
   private readonly checkpointMatIdle: THREE.MeshStandardMaterial;
+  private readonly cpDummy = new THREE.Object3D();
+  private lastActiveCheckpointIdx = -1;
 
   constructor() {
     this.spireHaloMat = new THREE.MeshStandardMaterial({
@@ -51,7 +55,10 @@ export class LandmarksSystem {
       opacity: 0.52,
       roughness: 0.3,
     });
-    this.activeBeaconBeam = this.buildCircuitCheckpoints();
+    const builtCheckpoints = this.buildCircuitCheckpoints();
+    this.checkpointIdleMesh = builtCheckpoints.idleMesh;
+    this.activeCheckpointRing = builtCheckpoints.activeRing;
+    this.activeBeaconBeam = builtCheckpoints.beam;
   }
 
   private buildApexSpire(): void {
@@ -79,37 +86,50 @@ export class LandmarksSystem {
       { rBot: 7.5, rTop: 4.0, h: 42, y: 179 },
     ];
 
+    const glassParts: THREE.BufferGeometry[] = [];
+    const haloParts: THREE.BufferGeometry[] = [];
     for (const t of tiers) {
-      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(t.rTop, t.rBot, t.h, 8), glassMat);
-      mesh.position.y = t.y;
+      const tierGeo = new THREE.CylinderGeometry(t.rTop, t.rBot, t.h, 8);
+      tierGeo.translate(0, t.y, 0);
+      glassParts.push(tierGeo);
+
+      const ringGeo = new THREE.TorusGeometry(t.rTop + 0.6, 0.55, 8, 24);
+      ringGeo.rotateX(Math.PI / 2);
+      ringGeo.translate(0, t.y + t.h * 0.5, 0);
+      haloParts.push(ringGeo);
+    }
+
+    const obsGlowGeo = new THREE.TorusGeometry(14.3, 0.7, 8, 32);
+    obsGlowGeo.rotateX(Math.PI / 2);
+    obsGlowGeo.translate(0, 162, 0);
+    haloParts.push(obsGlowGeo);
+
+    const obsDeckGeo = new THREE.CylinderGeometry(14, 10, 6.5, 16);
+    obsDeckGeo.translate(0, 162, 0);
+    const needleGeo = new THREE.CylinderGeometry(0.25, 2.2, 46, 8);
+    needleGeo.translate(0, 223, 0);
+
+    const mergedGlass = mergeGeometries(glassParts, false);
+    for (const g of glassParts) g.dispose();
+    if (mergedGlass) {
+      const mesh = new THREE.Mesh(mergedGlass, glassMat);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       spireGroup.add(mesh);
-
-      const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(t.rTop + 0.6, 0.55, 8, 24),
-        this.spireHaloMat
-      );
-      ring.rotation.x = Math.PI / 2;
-      ring.position.y = t.y + t.h * 0.5;
-      spireGroup.add(ring);
     }
 
-    const obsDeck = new THREE.Mesh(new THREE.CylinderGeometry(14, 10, 6.5, 16), trimMat);
-    obsDeck.position.y = 162;
-    spireGroup.add(obsDeck);
+    const mergedHalo = mergeGeometries(haloParts, false);
+    for (const g of haloParts) g.dispose();
+    if (mergedHalo) {
+      spireGroup.add(new THREE.Mesh(mergedHalo, this.spireHaloMat));
+    }
 
-    const obsGlow = new THREE.Mesh(
-      new THREE.TorusGeometry(14.3, 0.7, 8, 32),
-      this.spireHaloMat
-    );
-    obsGlow.rotation.x = Math.PI / 2;
-    obsGlow.position.y = 162;
-    spireGroup.add(obsGlow);
-
-    const needle = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 2.2, 46, 8), trimMat);
-    needle.position.y = 223;
-    spireGroup.add(needle);
+    const mergedTrim = mergeGeometries([obsDeckGeo, needleGeo], false);
+    obsDeckGeo.dispose();
+    needleGeo.dispose();
+    if (mergedTrim) {
+      spireGroup.add(new THREE.Mesh(mergedTrim, trimMat));
+    }
 
     const tip = new THREE.Mesh(
       new THREE.SphereGeometry(1.4, 10, 10),
@@ -144,9 +164,23 @@ export class LandmarksSystem {
     });
     const lampMat = new THREE.MeshBasicMaterial({ color: 0xfff3c4 });
 
+    const unitBox = new THREE.BoxGeometry(1, 1, 1);
+    const postGeo = new THREE.CylinderGeometry(0.1, 0.12, 4.6, 5);
+    const orbGeo = new THREE.SphereGeometry(0.32, 6, 6);
+    const hangerGeo = new THREE.CylinderGeometry(0.16, 0.16, 1, 5);
+
+    const dummy = new THREE.Object3D();
     const segs = 44;
     const len = startZ - endZ;
     const segLen = len / segs;
+
+    const deckMats: THREE.Matrix4[] = [];
+    const dashMats: THREE.Matrix4[] = [];
+    const railMats: THREE.Matrix4[] = [];
+    const postMats: THREE.Matrix4[] = [];
+    const orbMats: THREE.Matrix4[] = [];
+    const towerMats: THREE.Matrix4[] = [];
+    const hangerMats: THREE.Matrix4[] = [];
 
     for (let i = 0; i < segs; i++) {
       const z0 = startZ - i * segLen;
@@ -158,38 +192,38 @@ export class LandmarksSystem {
       const pitch = Math.atan2(y1 - y0, segLen);
       const actualLen = Math.hypot(segLen, y1 - y0) + 0.15;
 
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2, 1.4, actualLen), deckMat);
-      deck.position.set(0, ym - 0.7, zm);
-      deck.rotation.x = pitch;
-      deck.receiveShadow = true;
-      bridgeGroup.add(deck);
+      dummy.position.set(0, ym - 0.7, zm);
+      dummy.rotation.set(pitch, 0, 0);
+      dummy.scale.set(halfW * 2, 1.4, actualLen);
+      dummy.updateMatrix();
+      deckMats.push(dummy.matrix.clone());
 
       if (i % 2 === 0) {
-        const dash = new THREE.Mesh(
-          new THREE.BoxGeometry(0.45, 0.08, actualLen * 0.55),
-          stripeMat
-        );
-        dash.position.set(0, ym + 0.04, zm);
-        dash.rotation.x = pitch;
-        bridgeGroup.add(dash);
+        dummy.position.set(0, ym + 0.04, zm);
+        dummy.rotation.set(pitch, 0, 0);
+        dummy.scale.set(0.45, 0.08, actualLen * 0.55);
+        dummy.updateMatrix();
+        dashMats.push(dummy.matrix.clone());
       }
 
       for (const side of [-1, 1]) {
-        const rail = new THREE.Mesh(
-          new THREE.BoxGeometry(0.65, 1.35, actualLen),
-          crimsonMat
-        );
-        rail.position.set(side * (halfW - 0.35), ym + 0.65, zm);
-        rail.rotation.x = pitch;
-        bridgeGroup.add(rail);
+        dummy.position.set(side * (halfW - 0.35), ym + 0.65, zm);
+        dummy.rotation.set(pitch, 0, 0);
+        dummy.scale.set(0.65, 1.35, actualLen);
+        dummy.updateMatrix();
+        railMats.push(dummy.matrix.clone());
 
         // Glowing deck lamps every 4 segments along the bridge
         if (i % 4 === 2) {
-          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 4.6, 5), crimsonMat);
-          post.position.set(side * (halfW - 0.5), ym + 2.6, zm);
-          const orb = new THREE.Mesh(new THREE.SphereGeometry(0.32, 6, 6), lampMat);
-          orb.position.set(side * (halfW - 0.9), ym + 4.9, zm);
-          bridgeGroup.add(post, orb);
+          dummy.position.set(side * (halfW - 0.5), ym + 2.6, zm);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          postMats.push(dummy.matrix.clone());
+
+          dummy.position.set(side * (halfW - 0.9), ym + 4.9, zm);
+          dummy.updateMatrix();
+          orbMats.push(dummy.matrix.clone());
         }
       }
     }
@@ -198,15 +232,18 @@ export class LandmarksSystem {
     const towerTopY = 104;
     for (const tz of towerZs) {
       for (const side of [-1, 1]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(4.4, towerTopY + 14, 7.5), crimsonMat);
-        leg.position.set(side * 13.8, (towerTopY - 14) * 0.5, tz);
-        leg.castShadow = true;
-        bridgeGroup.add(leg);
+        dummy.position.set(side * 13.8, (towerTopY - 14) * 0.5, tz);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(4.4, towerTopY + 14, 7.5);
+        dummy.updateMatrix();
+        towerMats.push(dummy.matrix.clone());
       }
       for (const cy of [42, 68, 94]) {
-        const beam = new THREE.Mesh(new THREE.BoxGeometry(31, 4.5, 4.8), crimsonMat);
-        beam.position.set(0, cy, tz);
-        bridgeGroup.add(beam);
+        dummy.position.set(0, cy, tz);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(31, 4.5, 4.8);
+        dummy.updateMatrix();
+        towerMats.push(dummy.matrix.clone());
       }
     }
 
@@ -232,12 +269,11 @@ export class LandmarksSystem {
         if (i > 1 && i < cableSegs - 1 && i % 2 === 0) {
           const deckY = getBridgeHeight(0, z) ?? CITY_CONFIG.GROUND_Y;
           const h = Math.max(0.5, cy - deckY);
-          const hanger = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.16, 0.16, h, 5),
-            cableMat
-          );
-          hanger.position.set(cx, deckY + h * 0.5, z);
-          bridgeGroup.add(hanger);
+          dummy.position.set(cx, deckY + h * 0.5, z);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(1, h, 1);
+          dummy.updateMatrix();
+          hangerMats.push(dummy.matrix.clone());
         }
       }
 
@@ -245,6 +281,30 @@ export class LandmarksSystem {
       const cableGeo = new THREE.TubeGeometry(curve, 48, 0.65, 6, false);
       bridgeGroup.add(new THREE.Mesh(cableGeo, cableMat));
     }
+
+    const addInstanced = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      mats: THREE.Matrix4[],
+      castShadow = false,
+      receiveShadow = false
+    ) => {
+      if (mats.length === 0) return;
+      const mesh = new THREE.InstancedMesh(geo, mat, mats.length);
+      mesh.castShadow = castShadow;
+      mesh.receiveShadow = receiveShadow;
+      for (let i = 0; i < mats.length; i++) mesh.setMatrixAt(i, mats[i]);
+      mesh.instanceMatrix.needsUpdate = true;
+      bridgeGroup.add(mesh);
+    };
+
+    addInstanced(unitBox, deckMat, deckMats, false, true);
+    addInstanced(unitBox, stripeMat, dashMats);
+    addInstanced(unitBox, crimsonMat, railMats);
+    addInstanced(postGeo, crimsonMat, postMats);
+    addInstanced(orbGeo, lampMat, orbMats);
+    addInstanced(unitBox, crimsonMat, towerMats, true, false);
+    addInstanced(hangerGeo, cableMat, hangerMats);
 
     this.group.add(bridgeGroup);
   }
@@ -292,14 +352,20 @@ export class LandmarksSystem {
       roughness: 0.25,
     });
 
+    const dummy = new THREE.Object3D();
+    const legMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.7, 1.1, 44, 6), steelMat, 4);
+    let legIdx = 0;
     for (const sz of [-5, 5]) {
       for (const sx of [-1, 1]) {
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.1, 44, 6), steelMat);
-        leg.position.set(sx * 9, 20, sz);
-        leg.rotation.z = sx * 0.42;
-        base.add(leg);
+        dummy.position.set(sx * 9, 20, sz);
+        dummy.rotation.set(0, 0, sx * 0.42);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        legMesh.setMatrixAt(legIdx++, dummy.matrix);
       }
     }
+    legMesh.instanceMatrix.needsUpdate = true;
+    base.add(legMesh);
 
     const wheelRim = new THREE.Group();
     wheelRim.position.set(0, 39, 0);
@@ -311,22 +377,38 @@ export class LandmarksSystem {
 
     const gondolaColors = [0x38bdf8, 0xfacc15, 0xa855f7, 0x2dd4bf, 0xfb7185];
     const spokeCount = 16;
+    const spokeMesh = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.24, 0.24, radius * 2, 5),
+      steelMat,
+      spokeCount
+    );
+    const podMesh = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(2.6, 2.8, 3.2),
+      new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      spokeCount
+    );
+    const color = new THREE.Color();
+
     for (let i = 0; i < spokeCount; i++) {
       const a = (i / spokeCount) * Math.PI * 2;
-      const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, radius * 2, 5), steelMat);
-      spoke.rotation.z = a;
-      wheelRim.add(spoke);
+      dummy.position.set(0, 0, 0);
+      dummy.rotation.set(0, 0, a);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      spokeMesh.setMatrixAt(i, dummy.matrix);
 
-      const podMat = new THREE.MeshStandardMaterial({
-        color: gondolaColors[i % gondolaColors.length],
-        emissive: gondolaColors[i % gondolaColors.length],
-        emissiveIntensity: 0.9,
-      });
-      const pod = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.8, 3.2), podMat);
-      pod.position.set(Math.cos(a) * radius, Math.sin(a) * radius, 0);
-      wheelRim.add(pod);
+      dummy.position.set(Math.cos(a) * radius, Math.sin(a) * radius, 0);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      podMesh.setMatrixAt(i, dummy.matrix);
+      color.setHex(gondolaColors[i % gondolaColors.length]);
+      podMesh.setColorAt(i, color);
     }
+    spokeMesh.instanceMatrix.needsUpdate = true;
+    podMesh.instanceMatrix.needsUpdate = true;
+    if (podMesh.instanceColor) podMesh.instanceColor.needsUpdate = true;
 
+    wheelRim.add(spokeMesh, podMesh);
     base.add(wheelRim);
     this.group.add(base);
     return wheelRim;
@@ -345,27 +427,57 @@ export class LandmarksSystem {
     pierDeck.receiveShadow = true;
     harbor.add(pierDeck);
 
-    // Timber pilings
+    // Timber pilings batched into a single InstancedMesh
+    const dummy = new THREE.Object3D();
+    const pilingMats: THREE.Matrix4[] = [];
     for (let pz = -505; pz >= -582; pz -= 15) {
       for (const sx of [-6.8, 6.8]) {
-        const piling = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.5, 11, 6), woodMat);
-        piling.position.set(-155 + sx, CITY_CONFIG.WATER_Y - 1.5, pz);
-        harbor.add(piling);
+        dummy.position.set(-155 + sx, CITY_CONFIG.WATER_Y - 1.5, pz);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        pilingMats.push(dummy.matrix.clone());
       }
     }
+    const pilings = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.45, 0.5, 11, 6),
+      woodMat,
+      pilingMats.length
+    );
+    for (let i = 0; i < pilingMats.length; i++) pilings.setMatrixAt(i, pilingMats[i]);
+    pilings.instanceMatrix.needsUpdate = true;
+    harbor.add(pilings);
 
-    // Coastal Lighthouse at the tip of the pier (-155, -580)
+    // Coastal Lighthouse at the tip of the pier (-155, -580), merged by stripe material
     const lhX = -155;
     const lhZ = -580;
     const baseY = CITY_CONFIG.WATER_Y + 3.8;
+    const whiteParts: THREE.BufferGeometry[] = [];
+    const redParts: THREE.BufferGeometry[] = [];
     for (let i = 0; i < 5; i++) {
-      const seg = new THREE.Mesh(
-        new THREE.CylinderGeometry(3.8 - i * 0.45, 4.25 - i * 0.45, 5.2, 12),
-        i % 2 === 0 ? whiteMat : redMat
-      );
-      seg.position.set(lhX, baseY + 2.6 + i * 5.2, lhZ);
-      seg.castShadow = true;
-      harbor.add(seg);
+      const segGeo = new THREE.CylinderGeometry(3.8 - i * 0.45, 4.25 - i * 0.45, 5.2, 12);
+      segGeo.translate(lhX, baseY + 2.6 + i * 5.2, lhZ);
+      if (i % 2 === 0) whiteParts.push(segGeo);
+      else redParts.push(segGeo);
+    }
+    const roofGeo = new THREE.ConeGeometry(2.3, 3.2, 12);
+    roofGeo.translate(lhX, baseY + 30.6, lhZ);
+    redParts.push(roofGeo);
+
+    const mergedWhite = mergeGeometries(whiteParts, false);
+    for (const g of whiteParts) g.dispose();
+    if (mergedWhite) {
+      const m = new THREE.Mesh(mergedWhite, whiteMat);
+      m.castShadow = true;
+      harbor.add(m);
+    }
+
+    const mergedRed = mergeGeometries(redParts, false);
+    for (const g of redParts) g.dispose();
+    if (mergedRed) {
+      const m = new THREE.Mesh(mergedRed, redMat);
+      m.castShadow = true;
+      harbor.add(m);
     }
 
     const lantern = new THREE.Mesh(
@@ -375,11 +487,7 @@ export class LandmarksSystem {
     lantern.position.set(lhX, baseY + 27.5, lhZ);
     harbor.add(lantern);
 
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(2.3, 3.2, 12), redMat);
-    roof.position.set(lhX, baseY + 30.6, lhZ);
-    harbor.add(roof);
-
-    // Rotating translucent searchlight beam cones
+    // Rotating translucent searchlight beam cones merged into 1 draw call
     const beamGroup = new THREE.Group();
     beamGroup.position.set(lhX, baseY + 27.5, lhZ);
     const beamMat = new THREE.MeshBasicMaterial({
@@ -389,11 +497,17 @@ export class LandmarksSystem {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    for (const dir of [-1, 1]) {
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(16, 120, 12, 1, true), beamMat);
-      cone.rotation.z = dir * (Math.PI / 2);
-      cone.position.x = dir * 60;
-      beamGroup.add(cone);
+    const coneL = new THREE.ConeGeometry(16, 120, 12, 1, true);
+    coneL.rotateZ(-Math.PI / 2);
+    coneL.translate(-60, 0, 0);
+    const coneR = new THREE.ConeGeometry(16, 120, 12, 1, true);
+    coneR.rotateZ(Math.PI / 2);
+    coneR.translate(60, 0, 0);
+    const mergedBeam = mergeGeometries([coneL, coneR], false);
+    coneL.dispose();
+    coneR.dispose();
+    if (mergedBeam) {
+      beamGroup.add(new THREE.Mesh(mergedBeam, beamMat));
     }
     harbor.add(beamGroup);
 
@@ -437,38 +551,40 @@ export class LandmarksSystem {
       roughness: 0.4,
       metalness: 0.75,
     });
+    const legL = new THREE.CylinderGeometry(0.42, 0.48, 10.5, 8);
+    legL.translate(-12.2, 5.25, 0);
+    const legR = new THREE.CylinderGeometry(0.42, 0.48, 10.5, 8);
+    legR.translate(12.2, 5.25, 0);
+    const truss = new THREE.BoxGeometry(25.2, 0.7, 0.7);
+    truss.translate(0, 10.2, 0);
+    const frameGeo = mergeGeometries([legL, legR, truss], false) ?? truss;
+    legL.dispose();
+    legR.dispose();
+    if (frameGeo !== truss) truss.dispose();
+    const boardGeo = new THREE.BoxGeometry(21, 3.6, 0.35);
 
-    const addGantry = (
-      x: number,
-      z: number,
-      leftTxt: string,
-      midTxt: string,
-      rightTxt: string
-    ) => {
-      const g = new THREE.Group();
-      g.position.set(x, CITY_CONFIG.GROUND_Y, z);
+    const configs: Array<[number, number, string, string, string]> = [
+      [0, -478, '◀ HARBOR PIER', 'GOLDEN BAY BRIDGE ▲', 'FERRIS WHEEL ▶'],
+      [0, 392, '◀ RED-ROCK CANYON', 'NEO METRO DOWNTOWN ▲', 'COASTAL HILLS ▶'],
+    ];
 
-      for (const side of [-1, 1]) {
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 10.5, 8), steelMat);
-        leg.position.set(side * 12.2, 5.25, 0);
-        g.add(leg);
-      }
-      const truss = new THREE.Mesh(new THREE.BoxGeometry(25.2, 0.7, 0.7), steelMat);
-      truss.position.set(0, 10.2, 0);
-      g.add(truss);
+    const frames = new THREE.InstancedMesh(frameGeo, steelMat, configs.length);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < configs.length; i++) {
+      const [x, z, leftTxt, midTxt, rightTxt] = configs[i];
+      dummy.position.set(x, CITY_CONFIG.GROUND_Y, z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      frames.setMatrixAt(i, dummy.matrix);
 
       const signMat = createHighwaySignMaterial(leftTxt, midTxt, rightTxt);
-      const board = new THREE.Mesh(new THREE.BoxGeometry(21, 3.6, 0.35), signMat);
-      board.position.set(0, 9.6, 0.45);
-      g.add(board);
-
-      this.group.add(g);
-    };
-
-    // North Bay Bridge Approach Gantry
-    addGantry(0, -478, '◀ HARBOR PIER', 'GOLDEN BAY BRIDGE ▲', 'FERRIS WHEEL ▶');
-    // South City Entrance Gantry
-    addGantry(0, 392, '◀ RED-ROCK CANYON', 'NEO METRO DOWNTOWN ▲', 'COASTAL HILLS ▶');
+      const board = new THREE.Mesh(boardGeo, signMat);
+      board.position.set(x, CITY_CONFIG.GROUND_Y + 9.6, z + 0.45);
+      this.group.add(board);
+    }
+    frames.instanceMatrix.needsUpdate = true;
+    this.group.add(frames);
   }
 
   private buildDistantVista(): void {
@@ -488,6 +604,10 @@ export class LandmarksSystem {
       flatShading: true,
     });
 
+    const dummy = new THREE.Object3D();
+    const unitCone = new THREE.ConeGeometry(1, 1, 7);
+    const unitMesa = new THREE.CylinderGeometry(0.62, 1, 1, 7);
+
     const peaks: Array<[number, number, number, number]> = [
       [-420, -1250, 260, 210],
       [-140, -1340, 280, 260],
@@ -495,29 +615,48 @@ export class LandmarksSystem {
       [540, -1200, 290, 200],
       [-760, -1100, 240, 185],
     ];
-    for (const [px, pz, r, h] of peaks) {
-      const mountain = new THREE.Mesh(new THREE.ConeGeometry(r, h, 7), alpineMat);
-      mountain.position.set(px, h * 0.42, pz);
-      this.group.add(mountain);
+    const mountainMesh = new THREE.InstancedMesh(unitCone, alpineMat, peaks.length);
+    const capMesh = new THREE.InstancedMesh(unitCone, snowCapMat, peaks.length);
+    for (let i = 0; i < peaks.length; i++) {
+      const [px, pz, r, h] = peaks[i];
+      dummy.position.set(px, h * 0.42, pz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(r, h, r);
+      dummy.updateMatrix();
+      mountainMesh.setMatrixAt(i, dummy.matrix);
 
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.42, h * 0.42, 7), snowCapMat);
-      cap.position.set(px, h * 0.72, pz);
-      this.group.add(cap);
+      dummy.position.set(px, h * 0.72, pz);
+      dummy.scale.set(r * 0.42, h * 0.42, r * 0.42);
+      dummy.updateMatrix();
+      capMesh.setMatrixAt(i, dummy.matrix);
     }
+    mountainMesh.instanceMatrix.needsUpdate = true;
+    capMesh.instanceMatrix.needsUpdate = true;
+    this.group.add(mountainMesh, capMesh);
 
     const mesas: Array<[number, number, number, number]> = [
       [-820, -180, 115, 115],
       [-920, 180, 145, 130],
       [-760, 460, 120, 95],
     ];
-    for (const [mx, mz, r, h] of mesas) {
-      const mesa = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.62, r, h, 7), mesaMat);
-      mesa.position.set(mx, h * 0.44, mz);
-      this.group.add(mesa);
+    const mesaMesh = new THREE.InstancedMesh(unitMesa, mesaMat, mesas.length);
+    for (let i = 0; i < mesas.length; i++) {
+      const [mx, mz, r, h] = mesas[i];
+      dummy.position.set(mx, h * 0.44, mz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(r, h, r);
+      dummy.updateMatrix();
+      mesaMesh.setMatrixAt(i, dummy.matrix);
     }
+    mesaMesh.instanceMatrix.needsUpdate = true;
+    this.group.add(mesaMesh);
   }
 
-  private buildCircuitCheckpoints(): THREE.Mesh {
+  private buildCircuitCheckpoints(): {
+    idleMesh: THREE.InstancedMesh;
+    activeRing: THREE.Mesh;
+    beam: THREE.Mesh;
+  } {
     const startMat = new THREE.MeshStandardMaterial({
       color: 0xf8fafc,
       emissive: 0x38bdf8,
@@ -526,41 +665,70 @@ export class LandmarksSystem {
     });
     const curbRed = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.6 });
     const curbWhite = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.6 });
+    const sharedRingGeo = new THREE.TorusGeometry(9.2, 0.45, 10, 28, Math.PI);
+    const unitBox = new THREE.BoxGeometry(1, 1, 1);
+    const curbGeo = new THREE.BoxGeometry(0.9, 0.16, 3.6);
+    const dummy = new THREE.Object3D();
 
-    for (const cp of CITY_CIRCUIT_CHECKPOINTS) {
-      if (cp.index === 0) {
-        const arch = new THREE.Group();
-        arch.position.set(cp.x, CITY_CONFIG.GROUND_Y, cp.z);
-        arch.rotation.y = cp.yaw;
+    const cp0 = CITY_CIRCUIT_CHECKPOINTS[0];
+    if (cp0) {
+      const arch = new THREE.Group();
+      arch.position.set(cp0.x, CITY_CONFIG.GROUND_Y, cp0.z);
+      arch.rotation.y = cp0.yaw;
 
+      const archParts = new THREE.InstancedMesh(unitBox, startMat, 3);
+      dummy.position.set(-11.4, 5.75, 0);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1.4, 11.5, 1.4);
+      dummy.updateMatrix();
+      archParts.setMatrixAt(0, dummy.matrix);
+
+      dummy.position.set(11.4, 5.75, 0);
+      dummy.updateMatrix();
+      archParts.setMatrixAt(1, dummy.matrix);
+
+      dummy.position.set(0, 11.0, 0);
+      dummy.scale.set(24.4, 2.3, 1.6);
+      dummy.updateMatrix();
+      archParts.setMatrixAt(2, dummy.matrix);
+      archParts.instanceMatrix.needsUpdate = true;
+      arch.add(archParts);
+
+      // Red-and-white racing apex curbs batched into 2 InstancedMeshes
+      const redMats: THREE.Matrix4[] = [];
+      const whiteMats: THREE.Matrix4[] = [];
+      dummy.scale.set(1, 1, 1);
+      for (let i = -5; i <= 5; i++) {
+        const target = i % 2 === 0 ? redMats : whiteMats;
         for (const side of [-1, 1]) {
-          const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.4, 11.5, 1.4), startMat);
-          pillar.position.set(side * 11.4, 5.75, 0);
-          arch.add(pillar);
+          dummy.position.set(side * 10.6, 0.08, i * 3.8);
+          dummy.updateMatrix();
+          target.push(dummy.matrix.clone());
         }
-        const crossbar = new THREE.Mesh(new THREE.BoxGeometry(24.4, 2.3, 1.6), startMat);
-        crossbar.position.set(0, 11.0, 0);
-        arch.add(crossbar);
-
-        // Red-and-white racing apex curbs along the Start/Finish straight
-        for (let i = -5; i <= 5; i++) {
-          const mat = i % 2 === 0 ? curbRed : curbWhite;
-          for (const side of [-1, 1]) {
-            const curb = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.16, 3.6), mat);
-            curb.position.set(side * 10.6, 0.08, i * 3.8);
-            arch.add(curb);
-          }
-        }
-        this.group.add(arch);
       }
+      const redCurbs = new THREE.InstancedMesh(curbGeo, curbRed, redMats.length);
+      for (let i = 0; i < redMats.length; i++) redCurbs.setMatrixAt(i, redMats[i]);
+      redCurbs.instanceMatrix.needsUpdate = true;
 
-      const ringGeo = new THREE.TorusGeometry(9.2, 0.45, 10, 28, Math.PI);
-      const ring = new THREE.Mesh(ringGeo, this.checkpointMatIdle);
-      ring.position.set(cp.x, CITY_CONFIG.GROUND_Y + 0.2, cp.z);
-      ring.rotation.y = cp.yaw;
-      this.group.add(ring);
-      this.checkpointRings.push(ring);
+      const whiteCurbs = new THREE.InstancedMesh(curbGeo, curbWhite, whiteMats.length);
+      for (let i = 0; i < whiteMats.length; i++) whiteCurbs.setMatrixAt(i, whiteMats[i]);
+      whiteCurbs.instanceMatrix.needsUpdate = true;
+
+      arch.add(redCurbs, whiteCurbs);
+      this.group.add(arch);
     }
+
+    // Batch all 17 idle checkpoint arches into 1 InstancedMesh + 1 bright active arch (2 draw calls vs 17)
+    const idleMesh = new THREE.InstancedMesh(
+      sharedRingGeo,
+      this.checkpointMatIdle,
+      CITY_CIRCUIT_CHECKPOINTS.length
+    );
+    idleMesh.frustumCulled = false;
+    this.group.add(idleMesh);
+
+    const activeRing = new THREE.Mesh(sharedRingGeo, this.checkpointMatActive);
+    this.group.add(activeRing);
 
     const beamGeo = new THREE.CylinderGeometry(1.4, 2.8, 190, 12, 1, true);
     beamGeo.translate(0, 95, 0);
@@ -573,7 +741,7 @@ export class LandmarksSystem {
     });
     const beam = new THREE.Mesh(beamGeo, beamMat);
     this.group.add(beam);
-    return beam;
+    return { idleMesh, activeRing, beam };
   }
 
   update(dt: number, time: number, nextCheckpointIdx: number, nightFactor: number): void {
@@ -589,14 +757,29 @@ export class LandmarksSystem {
     this.spireHaloMat.emissiveIntensity = 1.1 + nightFactor * 1.8 + Math.sin(time * 2.5) * 0.3;
     this.checkpointMatActive.emissiveIntensity = 1.5 + Math.sin(time * 5.5) * 0.55;
 
-    for (let i = 0; i < this.checkpointRings.length; i++) {
-      this.checkpointRings[i].material =
-        i === nextCheckpointIdx ? this.checkpointMatActive : this.checkpointMatIdle;
-    }
+    if (nextCheckpointIdx !== this.lastActiveCheckpointIdx) {
+      this.lastActiveCheckpointIdx = nextCheckpointIdx;
+      const d = this.cpDummy;
+      for (let i = 0; i < CITY_CIRCUIT_CHECKPOINTS.length; i++) {
+        const cp = CITY_CIRCUIT_CHECKPOINTS[i];
+        if (i === nextCheckpointIdx) {
+          d.position.set(0, -500, 0);
+          d.scale.set(0, 0, 0);
+          d.updateMatrix();
+          this.checkpointIdleMesh.setMatrixAt(i, d.matrix);
 
-    const activeCp = CITY_CIRCUIT_CHECKPOINTS[nextCheckpointIdx];
-    if (activeCp) {
-      this.activeBeaconBeam.position.set(activeCp.x, CITY_CONFIG.GROUND_Y, activeCp.z);
+          this.activeCheckpointRing.position.set(cp.x, CITY_CONFIG.GROUND_Y + 0.2, cp.z);
+          this.activeCheckpointRing.rotation.y = cp.yaw;
+          this.activeBeaconBeam.position.set(cp.x, CITY_CONFIG.GROUND_Y, cp.z);
+        } else {
+          d.position.set(cp.x, CITY_CONFIG.GROUND_Y + 0.2, cp.z);
+          d.rotation.set(0, cp.yaw, 0);
+          d.scale.set(1, 1, 1);
+          d.updateMatrix();
+          this.checkpointIdleMesh.setMatrixAt(i, d.matrix);
+        }
+      }
+      this.checkpointIdleMesh.instanceMatrix.needsUpdate = true;
     }
   }
 }
