@@ -235,18 +235,30 @@ export class WeatherSystem {
     this.group.add(this.snowPoints);
   }
 
+  private readonly atmosphereSnapshot: WeatherAtmosphere = {
+    state: 'clear',
+    baseState: 'clear',
+    wetness: 0,
+    snowFactor: 0,
+    fogFactor: 0,
+    overcastFactor: 0,
+    precipIntensity: 0,
+    lightningFlash: 0,
+    windStrength: 0,
+  };
+
   getAtmosphere(): WeatherAtmosphere {
-    return {
-      state: this.effectiveState,
-      baseState: this.baseState,
-      wetness: this.wetness,
-      snowFactor: this.snowFactor,
-      fogFactor: this.fogFactor,
-      overcastFactor: this.overcastFactor,
-      precipIntensity: this.precipIntensity,
-      lightningFlash: this.lightningFlash,
-      windStrength: this.windStrength,
-    };
+    const snap = this.atmosphereSnapshot;
+    snap.state = this.effectiveState;
+    snap.baseState = this.baseState;
+    snap.wetness = this.wetness;
+    snap.snowFactor = this.snowFactor;
+    snap.fogFactor = this.fogFactor;
+    snap.overcastFactor = this.overcastFactor;
+    snap.precipIntensity = this.precipIntensity;
+    snap.lightningFlash = this.lightningFlash;
+    snap.windStrength = this.windStrength;
+    return snap;
   }
 
   getState(): WeatherState {

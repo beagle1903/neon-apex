@@ -76,7 +76,15 @@ interface Sailboat {
   speed: number;
   dir: 1 | -1;
   phase: number;
-  mesh: THREE.Group;
+}
+
+interface CloudPuff {
+  ox: number;
+  oy: number;
+  oz: number;
+  rx: number;
+  ry: number;
+  rz: number;
 }
 
 interface Cloud {
@@ -84,7 +92,7 @@ interface Cloud {
   y: number;
   z: number;
   speed: number;
-  mesh: THREE.Group;
+  puffs: CloudPuff[];
 }
 
 export class AmbientLifeSystem {
@@ -98,6 +106,19 @@ export class AmbientLifeSystem {
 
   private readonly boats: Sailboat[] = [];
   private readonly clouds: Cloud[] = [];
+
+  // Batched InstancedMeshes for all sailboats (4 draw calls vs 32) & all cloud puffs (1 draw call vs ~120)
+  private boatHullMesh!: THREE.InstancedMesh;
+  private boatBowMesh!: THREE.InstancedMesh;
+  private boatMastMesh!: THREE.InstancedMesh;
+  private boatSailMesh!: THREE.InstancedMesh;
+  private cloudMesh!: THREE.InstancedMesh;
+  private readonly boatParentMat = new THREE.Matrix4();
+  private readonly boatTmpMat = new THREE.Matrix4();
+  private readonly boatHullLocalMat = new THREE.Matrix4().makeTranslation(0, 0.6, 0);
+  private readonly boatBowLocalMat = new THREE.Matrix4();
+  private readonly boatMastLocalMat = new THREE.Matrix4().makeTranslation(0.5, 7.5, 0);
+  private readonly boatSailLocalMat = new THREE.Matrix4().makeTranslation(0.4, 2.2, 0);
 
   // Ultra-fast InstancedMeshes for ALL city + highway traffic vehicles (~6 draw calls total!)
   private readonly bodyMesh: THREE.InstancedMesh;
@@ -569,35 +590,66 @@ export class AmbientLifeSystem {
     ];
 
     boatConfigs.forEach(([x, z, dir, speed], i) => {
-      const boat = new THREE.Group();
-
-      const hull = new THREE.Mesh(new THREE.BoxGeometry(10.5, 1.8, 3.6), hullMat);
-      hull.position.y = 0.6;
-      const bow = new THREE.Mesh(new THREE.ConeGeometry(2.4, 4.2, 4), trimMat);
-      bow.rotation.z = -Math.PI / 2;
-      bow.rotation.y = Math.PI / 4;
-      bow.position.set(7.2, 0.7, 0);
-      boat.add(hull, bow);
-
-      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 13, 6), mastMat);
-      mast.position.set(0.5, 7.5, 0);
-      boat.add(mast);
-
-      const sailShape = new THREE.Shape();
-      sailShape.moveTo(0, 0);
-      sailShape.lineTo(-6.2, 0);
-      sailShape.lineTo(0, 11.5);
-      sailShape.closePath();
-      const sail = new THREE.Mesh(new THREE.ShapeGeometry(sailShape), sailMat);
-      sail.position.set(0.4, 2.2, 0);
-      boat.add(sail);
-
-      boat.rotation.y = dir === 1 ? 0 : Math.PI;
-      boat.position.set(x, CITY_CONFIG.WATER_Y, z);
-      this.group.add(boat);
-
-      this.boats.push({ x, z, speed, dir, phase: i * 1.3, mesh: boat });
+      this.boats.push({ x, z, speed, dir, phase: i * 1.3 });
     });
+
+    const bowDummy = new THREE.Object3D();
+    bowDummy.position.set(7.2, 0.7, 0);
+    bowDummy.rotation.set(0, Math.PI / 4, -Math.PI / 2);
+    bowDummy.updateMatrix();
+    this.boatBowLocalMat.copy(bowDummy.matrix);
+
+    const sailShape = new THREE.Shape();
+    sailShape.moveTo(0, 0);
+    sailShape.lineTo(-6.2, 0);
+    sailShape.lineTo(0, 11.5);
+    sailShape.closePath();
+
+    const n = this.boats.length;
+    this.boatHullMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(10.5, 1.8, 3.6), hullMat, n);
+    this.boatBowMesh = new THREE.InstancedMesh(new THREE.ConeGeometry(2.4, 4.2, 4), trimMat, n);
+    this.boatMastMesh = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.14, 0.18, 13, 6),
+      mastMat,
+      n
+    );
+    this.boatSailMesh = new THREE.InstancedMesh(new THREE.ShapeGeometry(sailShape), sailMat, n);
+
+    for (const m of [this.boatHullMesh, this.boatBowMesh, this.boatMastMesh, this.boatSailMesh]) {
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.frustumCulled = false;
+      this.group.add(m);
+    }
+
+    this.syncSailboats(0);
+  }
+
+  private syncSailboats(time: number): void {
+    const d = this.dummy;
+    for (let i = 0; i < this.boats.length; i++) {
+      const b = this.boats[i];
+      d.position.set(b.x, CITY_CONFIG.WATER_Y + Math.sin(time * 2 + b.phase) * 0.2, b.z);
+      d.rotation.set(0, b.dir === 1 ? 0 : Math.PI, Math.sin(time * 1.5 + b.phase) * 0.04);
+      d.scale.set(1, 1, 1);
+      d.updateMatrix();
+      this.boatParentMat.copy(d.matrix);
+
+      this.boatTmpMat.multiplyMatrices(this.boatParentMat, this.boatHullLocalMat);
+      this.boatHullMesh.setMatrixAt(i, this.boatTmpMat);
+
+      this.boatTmpMat.multiplyMatrices(this.boatParentMat, this.boatBowLocalMat);
+      this.boatBowMesh.setMatrixAt(i, this.boatTmpMat);
+
+      this.boatTmpMat.multiplyMatrices(this.boatParentMat, this.boatMastLocalMat);
+      this.boatMastMesh.setMatrixAt(i, this.boatTmpMat);
+
+      this.boatTmpMat.multiplyMatrices(this.boatParentMat, this.boatSailLocalMat);
+      this.boatSailMesh.setMatrixAt(i, this.boatTmpMat);
+    }
+    this.boatHullMesh.instanceMatrix.needsUpdate = true;
+    this.boatBowMesh.instanceMatrix.needsUpdate = true;
+    this.boatMastMesh.instanceMatrix.needsUpdate = true;
+    this.boatSailMesh.instanceMatrix.needsUpdate = true;
   }
 
   private spawnClouds(): void {
@@ -611,33 +663,53 @@ export class AmbientLifeSystem {
     });
     const puffGeo = new THREE.DodecahedronGeometry(1, 0);
 
+    let totalPuffs = 0;
     for (let i = 0; i < 30; i++) {
-      const cloud = new THREE.Group();
-      const puffs = 3 + (i % 3);
-      for (let p = 0; p < puffs; p++) {
-        const m = new THREE.Mesh(puffGeo, cloudMat);
-        const rx = 18 + ((i * 7 + p * 11) % 16);
-        const ry = 8 + ((i * 5 + p * 3) % 7);
-        const rz = 14 + ((i * 13 + p * 5) % 12);
-        m.scale.set(rx, ry, rz);
-        m.position.set((p - (puffs - 1) * 0.5) * 18, (p % 2) * 3.5, ((p * 7) % 9) - 4);
-        cloud.add(m);
+      const puffCount = 3 + (i % 3);
+      const puffs: CloudPuff[] = [];
+      for (let p = 0; p < puffCount; p++) {
+        puffs.push({
+          ox: (p - (puffCount - 1) * 0.5) * 18,
+          oy: (p % 2) * 3.5,
+          oz: ((p * 7) % 9) - 4,
+          rx: 18 + ((i * 7 + p * 11) % 16),
+          ry: 8 + ((i * 5 + p * 3) % 7),
+          rz: 14 + ((i * 13 + p * 5) % 12),
+        });
       }
-
-      const x = -950 + ((i * 193) % 1900);
-      const y = 165 + ((i * 47) % 110);
-      const z = -1150 + ((i * 257) % 1900);
-      cloud.position.set(x, y, z);
-      this.group.add(cloud);
-
+      totalPuffs += puffCount;
       this.clouds.push({
-        x,
-        y,
-        z,
+        x: -950 + ((i * 193) % 1900),
+        y: 165 + ((i * 47) % 110),
+        z: -1150 + ((i * 257) % 1900),
         speed: 4.5 + (i % 5) * 1.4,
-        mesh: cloud,
+        puffs,
       });
     }
+
+    this.cloudMesh = new THREE.InstancedMesh(puffGeo, cloudMat, totalPuffs);
+    this.cloudMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.cloudMesh.frustumCulled = false;
+    this.group.add(this.cloudMesh);
+    this.syncClouds();
+  }
+
+  private syncClouds(): void {
+    const d = this.dummy;
+    d.rotation.set(0, 0, 0);
+    let idx = 0;
+    for (let i = 0; i < this.clouds.length; i++) {
+      const c = this.clouds[i];
+      const puffs = c.puffs;
+      for (let p = 0; p < puffs.length; p++) {
+        const pf = puffs[p];
+        d.position.set(c.x + pf.ox, c.y + pf.oy, c.z + pf.oz);
+        d.scale.set(pf.rx, pf.ry, pf.rz);
+        d.updateMatrix();
+        this.cloudMesh.setMatrixAt(idx++, d.matrix);
+      }
+    }
+    this.cloudMesh.instanceMatrix.needsUpdate = true;
   }
 
   update(
@@ -840,21 +912,22 @@ export class AmbientLifeSystem {
       this.tailMesh.instanceColor.needsUpdate = true;
     }
 
-    // Sailboats gliding across the Coastal Bay
-    for (const b of this.boats) {
+    // Sailboats gliding across the Coastal Bay (batched InstancedMeshes)
+    for (let i = 0; i < this.boats.length; i++) {
+      const b = this.boats[i];
       b.x += b.dir * b.speed * dt;
       if (b.x > 760) b.x = -760;
       if (b.x < -760) b.x = 760;
-      b.mesh.position.set(b.x, CITY_CONFIG.WATER_Y + Math.sin(time * 2 + b.phase) * 0.2, b.z);
-      b.mesh.rotation.z = Math.sin(time * 1.5 + b.phase) * 0.04;
     }
+    this.syncSailboats(time);
 
-    // Sky clouds drifting gently
-    for (const c of this.clouds) {
+    // Sky clouds drifting gently (single batched InstancedMesh)
+    for (let i = 0; i < this.clouds.length; i++) {
+      const c = this.clouds[i];
       c.x += c.speed * dt;
       if (c.x > 1050) c.x = -1050;
-      c.mesh.position.x = c.x;
     }
+    this.syncClouds();
 
     return {
       bumpImpact,

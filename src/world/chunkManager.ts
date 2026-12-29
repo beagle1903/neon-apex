@@ -35,6 +35,37 @@ export interface PropCollider {
   kind: PropKind;
 }
 
+interface SignalLensInstance {
+  matrix: THREE.Matrix4;
+  parity: 0 | 1;
+  axis: 'ns' | 'ew';
+  color: SignalColor;
+}
+
+interface CityChunkBatchData {
+  buildingsByStyle: Map<BuildingBox['style'], THREE.Matrix4[]>;
+  crowns: THREE.Matrix4[];
+  hvacs: THREE.Matrix4[];
+  spires: THREE.Matrix4[];
+  beacons: THREE.Matrix4[];
+  neons: Array<{ mat: THREE.Matrix4; color: number }>;
+  helipads: THREE.Matrix4[];
+  billboardsByMat: Map<number, THREE.Matrix4[]>;
+  yellowStripes: THREE.Matrix4[];
+  whiteStripes: THREE.Matrix4[];
+  lampPoles: THREE.Matrix4[];
+  lampBulbs: THREE.Matrix4[];
+  planters: THREE.Matrix4[];
+  planterTrunks: THREE.Matrix4[];
+  planterBushes: THREE.Matrix4[];
+  signalPoles: THREE.Matrix4[];
+  signalArms: THREE.Matrix4[];
+  signalBoxes: THREE.Matrix4[];
+  signalLenses: SignalLensInstance[];
+  parkTreeMats: THREE.Matrix4[];
+  parkTreeColors: number[];
+}
+
 interface LoadedChunk {
   key: string;
   cx: number;
@@ -43,12 +74,43 @@ interface LoadedChunk {
   gate: GateInfo | null;
   gateRing?: THREE.Mesh;
   propColliders: PropCollider[];
+  cityBatch: CityChunkBatchData | null;
 }
+
+interface MissingChunkSlot {
+  cx: number;
+  cz: number;
+  dist2: number;
+}
+
+const BUILDING_STYLES: readonly BuildingBox['style'][] = [
+  'glass',
+  'dark_glass',
+  'concrete',
+  'neon',
+  'artdeco',
+];
+
+const SIGNAL_HEX_LIT: Record<SignalColor, number> = {
+  red: 0xff2e38,
+  yellow: 0xfacc15,
+  green: 0x22c55e,
+};
+
+const SIGNAL_HEX_DIM: Record<SignalColor, number> = {
+  red: 0x331214,
+  yellow: 0x33290c,
+  green: 0x0f2b1a,
+};
 
 export class ChunkManager {
   readonly group = new THREE.Group();
+  private readonly cityBatchGroup = new THREE.Group();
   private readonly chunks = new Map<string, LoadedChunk>();
   private readonly collectedGates = new Set<string>();
+
+  // Explicit registry of all shared chunk geometries so disposeChunk() never disposes them
+  readonly sharedGeometries: ReadonlySet<THREE.BufferGeometry>;
 
   // Shared materials & geometries
   private readonly terrainMat: THREE.MeshStandardMaterial;
@@ -75,13 +137,7 @@ export class ChunkManager {
   private readonly trafficArmGeo: THREE.BoxGeometry;
   private readonly trafficBoxGeo: THREE.BoxGeometry;
   private readonly trafficLensGeo: THREE.BoxGeometry;
-  private readonly signalLensMats: Record<
-    0 | 1,
-    {
-      ns: Record<SignalColor, THREE.MeshBasicMaterial>;
-      ew: Record<SignalColor, THREE.MeshBasicMaterial>;
-    }
-  >;
+  private readonly trafficLensMat: THREE.MeshBasicMaterial;
   private readonly planterGeo: THREE.BoxGeometry;
   private readonly planterMat: THREE.MeshStandardMaterial;
   private readonly bushGeo: THREE.DodecahedronGeometry;
@@ -107,12 +163,30 @@ export class ChunkManager {
   private readonly gateMatActive: THREE.MeshStandardMaterial;
   private readonly gateMatCollected: THREE.MeshStandardMaterial;
 
+  // Global batched InstancedMeshes for city chunks (rebuilt only when city chunks load/unload)
+  private readonly cityBatchMeshes: THREE.InstancedMesh[] = [];
+  private signalLensMesh: THREE.InstancedMesh | null = null;
+  private readonly activeSignalLenses: SignalLensInstance[] = [];
+  private cityBatchDirty = false;
+
+  // Cached signal phase state to avoid touching GPU instance colors unnecessarily
+  private lastNs0: SignalColor | null = null;
+  private lastEw0: SignalColor | null = null;
+  private lastNs1: SignalColor | null = null;
+  private lastEw1: SignalColor | null = null;
+  private readonly tmpColor = new THREE.Color();
+
   private viewRadius: number = WORLD_CONFIG.VIEW_RADIUS;
   private lastCenterCx = Number.NaN;
   private lastCenterCz = Number.NaN;
+  private gridComplete = false;
   private readonly nearbyPropBuffer: PropCollider[] = [];
+  private readonly missingPool: MissingChunkSlot[] = [];
+  private readonly missingQueue: MissingChunkSlot[] = [];
 
   constructor() {
+    this.group.add(this.cityBatchGroup);
+
     this.terrainMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.9,
@@ -175,15 +249,7 @@ export class ChunkManager {
     this.trafficArmGeo = new THREE.BoxGeometry(5.6, 0.2, 0.2);
     this.trafficBoxGeo = new THREE.BoxGeometry(0.58, 1.55, 0.44);
     this.trafficLensGeo = new THREE.BoxGeometry(0.28, 0.28, 0.5);
-    const makeTriplet = () => ({
-      red: new THREE.MeshBasicMaterial({ color: 0x3b1111 }),
-      yellow: new THREE.MeshBasicMaterial({ color: 0x3a2e0d }),
-      green: new THREE.MeshBasicMaterial({ color: 0x0e2f1c }),
-    });
-    this.signalLensMats = {
-      0: { ns: makeTriplet(), ew: makeTriplet() },
-      1: { ns: makeTriplet(), ew: makeTriplet() },
-    };
+    this.trafficLensMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
 
     this.planterGeo = new THREE.BoxGeometry(2.1, 0.55, 2.1);
     this.planterGeo.translate(0, 0.275, 0);
@@ -284,6 +350,39 @@ export class ChunkManager {
       roughness: 0.4,
       metalness: 0.3,
     });
+
+    // Register every shared BufferGeometry in one canonical Set so disposeChunk() never disposes any shared geometry
+    this.sharedGeometries = new Set<THREE.BufferGeometry>([
+      this.billboardGeo,
+      this.helipadGeo,
+      this.unitBoxGeo,
+      this.spireGeo,
+      this.beaconGeo,
+      this.lampPoleGeo,
+      this.lampBulbGeo,
+      this.trafficArmGeo,
+      this.trafficBoxGeo,
+      this.trafficLensGeo,
+      this.planterGeo,
+      this.bushGeo,
+      this.roadStripeGeo,
+      this.trunkGeo,
+      this.foliageLowerGeo,
+      this.foliageUpperGeo,
+      this.cactusTrunkGeo,
+      this.cactusArmGeo,
+      this.rockGeo,
+      this.postGeo,
+    ]);
+
+    // Pre-allocate up to 11x11 missing chunk slots (max viewRadius = 5) for zero-alloc streaming updates
+    for (let i = 0; i < 121; i++) {
+      this.missingPool.push({ cx: 0, cz: 0, dist2: 0 });
+    }
+  }
+
+  getLoadedChunkCount(): number {
+    return this.chunks.size;
   }
 
   initAround(x: number, z: number): void {
@@ -291,6 +390,15 @@ export class ChunkManager {
     const cz = Math.floor(z / WORLD_CONFIG.CHUNK_SIZE);
     this.lastCenterCx = cx;
     this.lastCenterCz = cz;
+    this.gridComplete = false;
+
+    // Unload stale chunks from previous biomes (e.g., on fast-travel 1-4 or mission launch)
+    for (const [key, chunk] of this.chunks) {
+      if (Math.abs(chunk.cx - cx) > this.viewRadius || Math.abs(chunk.cz - cz) > this.viewRadius) {
+        this.disposeChunk(chunk);
+        this.chunks.delete(key);
+      }
+    }
 
     const initR = Math.min(3, this.viewRadius);
     for (let dz = -initR; dz <= initR; dz++) {
@@ -298,12 +406,17 @@ export class ChunkManager {
         this.loadChunk(cx + dx, cz + dz);
       }
     }
+
+    if (this.cityBatchDirty) {
+      this.rebuildCityBatches();
+    }
   }
 
   setViewRadius(radius: number, playerX?: number, playerZ?: number): void {
     const nextRadius = Math.max(1, Math.min(5, Math.round(radius)));
     if (this.viewRadius === nextRadius) return;
     this.viewRadius = nextRadius;
+    this.gridComplete = false;
 
     if (playerX === undefined || playerZ === undefined) return;
 
@@ -320,6 +433,10 @@ export class ChunkManager {
         this.chunks.delete(key);
       }
     }
+
+    if (this.cityBatchDirty) {
+      this.rebuildCityBatches();
+    }
   }
 
   update(playerX: number, playerZ: number, time: number, nightFactor: number): void {
@@ -330,6 +447,7 @@ export class ChunkManager {
     if (cx !== this.lastCenterCx || cz !== this.lastCenterCz) {
       this.lastCenterCx = cx;
       this.lastCenterCz = cz;
+      this.gridComplete = false;
 
       for (const [key, chunk] of this.chunks) {
         if (Math.abs(chunk.cx - cx) > r + 1 || Math.abs(chunk.cz - cz) > r + 1) {
@@ -339,51 +457,287 @@ export class ChunkManager {
       }
     }
 
-    const missing: Array<{ cx: number; cz: number; dist2: number }> = [];
-    for (let dz = -r; dz <= r; dz++) {
-      for (let dx = -r; dx <= r; dx++) {
-        const ncx = cx + dx;
-        const ncz = cz + dz;
-        const key = `${ncx},${ncz}`;
-        if (!this.chunks.has(key)) {
-          missing.push({ cx: ncx, cz: ncz, dist2: dx * dx + dz * dz });
+    if (!this.gridComplete) {
+      this.missingQueue.length = 0;
+      let poolIdx = 0;
+      for (let dz = -r; dz <= r; dz++) {
+        for (let dx = -r; dx <= r; dx++) {
+          const ncx = cx + dx;
+          const ncz = cz + dz;
+          const key = `${ncx},${ncz}`;
+          if (!this.chunks.has(key) && poolIdx < this.missingPool.length) {
+            const slot = this.missingPool[poolIdx++];
+            slot.cx = ncx;
+            slot.cz = ncz;
+            slot.dist2 = dx * dx + dz * dz;
+            this.missingQueue.push(slot);
+          }
         }
+      }
+
+      if (this.missingQueue.length > 0) {
+        this.missingQueue.sort(compareMissingChunkSlots);
+        const limit = Math.min(3, this.missingQueue.length);
+        for (let i = 0; i < limit; i++) {
+          const slot = this.missingQueue[i];
+          this.loadChunk(slot.cx, slot.cz);
+        }
+        if (this.missingQueue.length <= limit) {
+          this.gridComplete = true;
+        }
+      } else {
+        this.gridComplete = true;
       }
     }
 
-    if (missing.length > 0) {
-      missing.sort((a, b) => a.dist2 - b.dist2);
-      const limit = Math.min(3, missing.length);
-      for (let i = 0; i < limit; i++) {
-        this.loadChunk(missing[i].cx, missing[i].cz);
-      }
+    if (this.cityBatchDirty) {
+      this.rebuildCityBatches();
     }
 
     // Dynamic city glow at night
     this.facadeSet.updateNightGlow(nightFactor);
     this.lampBulbMat.emissiveIntensity = 0.55 + nightFactor * 3.2;
     const bbGlow = 0.65 + nightFactor * 1.15;
-    for (const bm of this.billboardMats) {
-      bm.emissiveIntensity = bbGlow;
+    for (let i = 0; i < this.billboardMats.length; i++) {
+      this.billboardMats[i].emissiveIntensity = bbGlow;
     }
 
-    // Synchronize 3-lens intersection traffic lights (Green -> Yellow -> Red) across both parity groups
-    const syncTriplet = (
-      mats: Record<SignalColor, THREE.MeshBasicMaterial>,
-      active: SignalColor
-    ) => {
-      mats.red.color.setHex(active === 'red' ? 0xff2e38 : 0x331214);
-      mats.yellow.color.setHex(active === 'yellow' ? 0xfacc15 : 0x33290c);
-      mats.green.color.setHex(active === 'green' ? 0x22c55e : 0x0f2b1a);
-    };
-    for (const parity of [0, 1] as const) {
-      const sig = getPhaseSignals(time, parity);
-      syncTriplet(this.signalLensMats[parity].ns, sig.ns);
-      syncTriplet(this.signalLensMats[parity].ew, sig.ew);
-    }
+    // Synchronize batched 3-lens intersection traffic lights (Green -> Yellow -> Red) across both parity groups
+    this.syncTrafficSignalColors(time, false);
 
     this.gateMatActive.emissiveIntensity = 1.15 + Math.sin(time * 4) * 0.35;
     this.beaconMat.color.setHex(Math.sin(time * 3.4) > 0.2 ? 0xff2a2a : 0x550808);
+  }
+
+  private syncTrafficSignalColors(time: number, force: boolean): void {
+    const lensMesh = this.signalLensMesh;
+    if (!lensMesh || this.activeSignalLenses.length === 0) return;
+
+    const sig0 = getPhaseSignals(time, 0);
+    const sig1 = getPhaseSignals(time, 1);
+
+    if (
+      !force &&
+      sig0.ns === this.lastNs0 &&
+      sig0.ew === this.lastEw0 &&
+      sig1.ns === this.lastNs1 &&
+      sig1.ew === this.lastEw1
+    ) {
+      return;
+    }
+
+    this.lastNs0 = sig0.ns;
+    this.lastEw0 = sig0.ew;
+    this.lastNs1 = sig1.ns;
+    this.lastEw1 = sig1.ew;
+
+    const color = this.tmpColor;
+    for (let i = 0; i < this.activeSignalLenses.length; i++) {
+      const lens = this.activeSignalLenses[i];
+      const activeColor =
+        lens.parity === 0
+          ? lens.axis === 'ns'
+            ? sig0.ns
+            : sig0.ew
+          : lens.axis === 'ns'
+            ? sig1.ns
+            : sig1.ew;
+      const hex =
+        lens.color === activeColor ? SIGNAL_HEX_LIT[lens.color] : SIGNAL_HEX_DIM[lens.color];
+      color.setHex(hex);
+      lensMesh.setColorAt(i, color);
+    }
+
+    if (lensMesh.instanceColor) {
+      lensMesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  private rebuildCityBatches(): void {
+    this.cityBatchDirty = false;
+
+    // Dispose old global city batch InstancedMeshes (never disposing shared geometries/materials!)
+    for (let i = 0; i < this.cityBatchMeshes.length; i++) {
+      const m = this.cityBatchMeshes[i];
+      this.cityBatchGroup.remove(m);
+      m.dispose();
+    }
+    this.cityBatchMeshes.length = 0;
+    this.signalLensMesh = null;
+    this.activeSignalLenses.length = 0;
+
+    // Aggregate per-chunk city batch arrays across all currently loaded city chunks
+    const buildingsByStyle = new Map<BuildingBox['style'], THREE.Matrix4[]>();
+    for (const st of BUILDING_STYLES) {
+      buildingsByStyle.set(st, []);
+    }
+    const crowns: THREE.Matrix4[] = [];
+    const hvacs: THREE.Matrix4[] = [];
+    const spires: THREE.Matrix4[] = [];
+    const beacons: THREE.Matrix4[] = [];
+    const neons: Array<{ mat: THREE.Matrix4; color: number }> = [];
+    const helipads: THREE.Matrix4[] = [];
+    const billboardsByMat: THREE.Matrix4[][] = this.billboardMats.map(() => []);
+    const yellowStripes: THREE.Matrix4[] = [];
+    const whiteStripes: THREE.Matrix4[] = [];
+    const lampPoles: THREE.Matrix4[] = [];
+    const lampBulbs: THREE.Matrix4[] = [];
+    const planters: THREE.Matrix4[] = [];
+    const planterTrunks: THREE.Matrix4[] = [];
+    const planterBushes: THREE.Matrix4[] = [];
+    const signalPoles: THREE.Matrix4[] = [];
+    const signalArms: THREE.Matrix4[] = [];
+    const signalBoxes: THREE.Matrix4[] = [];
+    const parkTreeMats: THREE.Matrix4[] = [];
+    const parkTreeColors: number[] = [];
+
+    for (const chunk of this.chunks.values()) {
+      const b = chunk.cityBatch;
+      if (!b) continue;
+
+      for (const [style, list] of b.buildingsByStyle) {
+        const dst = buildingsByStyle.get(style)!;
+        for (let i = 0; i < list.length; i++) dst.push(list[i]);
+      }
+      for (let i = 0; i < b.crowns.length; i++) crowns.push(b.crowns[i]);
+      for (let i = 0; i < b.hvacs.length; i++) hvacs.push(b.hvacs[i]);
+      for (let i = 0; i < b.spires.length; i++) spires.push(b.spires[i]);
+      for (let i = 0; i < b.beacons.length; i++) beacons.push(b.beacons[i]);
+      for (let i = 0; i < b.neons.length; i++) neons.push(b.neons[i]);
+      for (let i = 0; i < b.helipads.length; i++) helipads.push(b.helipads[i]);
+      for (const [matIdx, list] of b.billboardsByMat) {
+        const dst = billboardsByMat[matIdx];
+        if (!dst) continue;
+        for (let i = 0; i < list.length; i++) dst.push(list[i]);
+      }
+      for (let i = 0; i < b.yellowStripes.length; i++) yellowStripes.push(b.yellowStripes[i]);
+      for (let i = 0; i < b.whiteStripes.length; i++) whiteStripes.push(b.whiteStripes[i]);
+      for (let i = 0; i < b.lampPoles.length; i++) lampPoles.push(b.lampPoles[i]);
+      for (let i = 0; i < b.lampBulbs.length; i++) lampBulbs.push(b.lampBulbs[i]);
+      for (let i = 0; i < b.planters.length; i++) planters.push(b.planters[i]);
+      for (let i = 0; i < b.planterTrunks.length; i++) planterTrunks.push(b.planterTrunks[i]);
+      for (let i = 0; i < b.planterBushes.length; i++) planterBushes.push(b.planterBushes[i]);
+      for (let i = 0; i < b.signalPoles.length; i++) signalPoles.push(b.signalPoles[i]);
+      for (let i = 0; i < b.signalArms.length; i++) signalArms.push(b.signalArms[i]);
+      for (let i = 0; i < b.signalBoxes.length; i++) signalBoxes.push(b.signalBoxes[i]);
+      for (let i = 0; i < b.signalLenses.length; i++) {
+        this.activeSignalLenses.push(b.signalLenses[i]);
+      }
+      for (let i = 0; i < b.parkTreeMats.length; i++) {
+        parkTreeMats.push(b.parkTreeMats[i]);
+        parkTreeColors.push(b.parkTreeColors[i]);
+      }
+    }
+
+    const addBatch = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      mats: readonly THREE.Matrix4[],
+      castShadow = false,
+      receiveShadow = false
+    ): THREE.InstancedMesh | null => {
+      if (mats.length === 0) return null;
+      const mesh = new THREE.InstancedMesh(geo, mat, mats.length);
+      mesh.frustumCulled = false;
+      mesh.castShadow = castShadow;
+      mesh.receiveShadow = receiveShadow;
+      for (let i = 0; i < mats.length; i++) {
+        mesh.setMatrixAt(i, mats[i]);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      this.cityBatchGroup.add(mesh);
+      this.cityBatchMeshes.push(mesh);
+      return mesh;
+    };
+
+    for (const style of BUILDING_STYLES) {
+      const list = buildingsByStyle.get(style)!;
+      addBatch(this.unitBoxGeo, this.facadeSet.materials[style], list, true, true);
+    }
+
+    addBatch(this.unitBoxGeo, this.crownMat, crowns);
+    addBatch(this.unitBoxGeo, this.hvacMat, hvacs);
+    addBatch(this.spireGeo, this.spireMat, spires);
+    addBatch(this.beaconGeo, this.beaconMat, beacons);
+
+    if (neons.length > 0) {
+      const mesh = new THREE.InstancedMesh(this.unitBoxGeo, this.neonTrimMat, neons.length);
+      mesh.frustumCulled = false;
+      for (let i = 0; i < neons.length; i++) {
+        mesh.setMatrixAt(i, neons[i].mat);
+        this.tmpColor.setHex(neons[i].color);
+        mesh.setColorAt(i, this.tmpColor);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      this.cityBatchGroup.add(mesh);
+      this.cityBatchMeshes.push(mesh);
+    }
+
+    addBatch(this.helipadGeo, this.helipadMat, helipads);
+    for (let i = 0; i < billboardsByMat.length; i++) {
+      addBatch(this.billboardGeo, this.billboardMats[i], billboardsByMat[i]);
+    }
+
+    addBatch(this.roadStripeGeo, this.yellowStripeMat, yellowStripes);
+    addBatch(this.roadStripeGeo, this.whiteStripeMat, whiteStripes);
+    addBatch(this.lampPoleGeo, this.lampPoleMat, lampPoles);
+    addBatch(this.lampBulbGeo, this.lampBulbMat, lampBulbs);
+    addBatch(this.planterGeo, this.planterMat, planters);
+    addBatch(this.trunkGeo, this.trunkMat, planterTrunks);
+    addBatch(this.bushGeo, this.bushMat, planterBushes);
+
+    // Batched Traffic Signals (4 draw calls total across the entire loaded city!)
+    addBatch(this.lampPoleGeo, this.lampPoleMat, signalPoles);
+    addBatch(this.trafficArmGeo, this.lampPoleMat, signalArms);
+    addBatch(this.trafficBoxGeo, this.crownMat, signalBoxes);
+
+    if (this.activeSignalLenses.length > 0) {
+      const lensMesh = new THREE.InstancedMesh(
+        this.trafficLensGeo,
+        this.trafficLensMat,
+        this.activeSignalLenses.length
+      );
+      lensMesh.frustumCulled = false;
+      for (let i = 0; i < this.activeSignalLenses.length; i++) {
+        lensMesh.setMatrixAt(i, this.activeSignalLenses[i].matrix);
+      }
+      lensMesh.instanceMatrix.needsUpdate = true;
+      this.cityBatchGroup.add(lensMesh);
+      this.cityBatchMeshes.push(lensMesh);
+      this.signalLensMesh = lensMesh;
+      // Force initial lens colors on rebuild
+      this.lastNs0 = null;
+      this.syncTrafficSignalColors(0, true);
+    }
+
+    if (parkTreeMats.length > 0) {
+      const trunks = new THREE.InstancedMesh(this.trunkGeo, this.trunkMat, parkTreeMats.length);
+      const lower = new THREE.InstancedMesh(this.foliageLowerGeo, this.foliageMat, parkTreeMats.length);
+      const upper = new THREE.InstancedMesh(this.foliageUpperGeo, this.foliageMat, parkTreeMats.length);
+      trunks.frustumCulled = false;
+      lower.frustumCulled = false;
+      upper.frustumCulled = false;
+      lower.castShadow = true;
+      lower.receiveShadow = true;
+
+      for (let i = 0; i < parkTreeMats.length; i++) {
+        trunks.setMatrixAt(i, parkTreeMats[i]);
+        lower.setMatrixAt(i, parkTreeMats[i]);
+        upper.setMatrixAt(i, parkTreeMats[i]);
+        this.tmpColor.setHex(parkTreeColors[i]);
+        lower.setColorAt(i, this.tmpColor);
+        this.tmpColor.offsetHSL(0, 0.03, 0.04);
+        upper.setColorAt(i, this.tmpColor);
+      }
+      trunks.instanceMatrix.needsUpdate = true;
+      lower.instanceMatrix.needsUpdate = true;
+      upper.instanceMatrix.needsUpdate = true;
+      if (lower.instanceColor) lower.instanceColor.needsUpdate = true;
+      if (upper.instanceColor) upper.instanceColor.needsUpdate = true;
+      this.cityBatchGroup.add(trunks, lower, upper);
+      this.cityBatchMeshes.push(trunks, lower, upper);
+    }
   }
 
   getNearbyPropColliders(x: number, z: number): readonly PropCollider[] {
@@ -529,9 +883,11 @@ export class ChunkManager {
 
     const dummy = new THREE.Object3D();
     const propColliders: PropCollider[] = [];
+    let cityBatch: CityChunkBatchData | null = null;
 
     if (chunkInCity) {
-      this.populateCityChunk(group, cx, cz, originX, originZ, size, dummy, propColliders);
+      cityBatch = this.populateCityChunk(cx, cz, originX, originZ, size, dummy, propColliders);
+      this.cityBatchDirty = true;
     } else {
       this.populateWildernessChunk(group, cx, cz, originX, originZ, size, dummy, propColliders);
     }
@@ -553,11 +909,10 @@ export class ChunkManager {
     }
 
     this.group.add(group);
-    this.chunks.set(key, { key, cx, cz, group, gate, gateRing, propColliders });
+    this.chunks.set(key, { key, cx, cz, group, gate, gateRing, propColliders, cityBatch });
   }
 
   private populateCityChunk(
-    group: THREE.Group,
     cx: number,
     cz: number,
     originX: number,
@@ -565,29 +920,54 @@ export class ChunkManager {
     size: number,
     dummy: THREE.Object3D,
     propColliders: PropCollider[]
-  ): void {
+  ): CityChunkBatchData {
+    const batch: CityChunkBatchData = {
+      buildingsByStyle: new Map<BuildingBox['style'], THREE.Matrix4[]>(),
+      crowns: [],
+      hvacs: [],
+      spires: [],
+      beacons: [],
+      neons: [],
+      helipads: [],
+      billboardsByMat: new Map<number, THREE.Matrix4[]>(),
+      yellowStripes: [],
+      whiteStripes: [],
+      lampPoles: [],
+      lampBulbs: [],
+      planters: [],
+      planterTrunks: [],
+      planterBushes: [],
+      signalPoles: [],
+      signalArms: [],
+      signalBoxes: [],
+      signalLenses: [],
+      parkTreeMats: [],
+      parkTreeColors: [],
+    };
+
     const buildings = getBlockBuildings(cx, cz);
 
     if (buildings.length > 0) {
-      const byStyle = new Map<BuildingBox['style'], BuildingBox[]>();
-      const crownMatrices: THREE.Matrix4[] = [];
-      const hvacMatrices: THREE.Matrix4[] = [];
-      const spireMatrices: THREE.Matrix4[] = [];
-      const beaconMatrices: THREE.Matrix4[] = [];
-      const neonMatrices: Array<{ mat: THREE.Matrix4; color: number }> = [];
-
       for (let bIdx = 0; bIdx < buildings.length; bIdx++) {
         const b = buildings[bIdx];
-        const list = byStyle.get(b.style) ?? [];
-        list.push(b);
-        byStyle.set(b.style, list);
+        let styleList = batch.buildingsByStyle.get(b.style);
+        if (!styleList) {
+          styleList = [];
+          batch.buildingsByStyle.set(b.style, styleList);
+        }
+
+        dummy.position.set(b.x, b.baseY, b.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(b.width, b.height, b.depth);
+        dummy.updateMatrix();
+        styleList.push(dummy.matrix.clone());
 
         if (b.hasCrown) {
           dummy.position.set(b.x, b.baseY + b.height, b.z);
           dummy.rotation.set(0, 0, 0);
           dummy.scale.set(b.width * 0.68, Math.min(14, b.height * 0.14), b.depth * 0.68);
           dummy.updateMatrix();
-          crownMatrices.push(dummy.matrix.clone());
+          batch.crowns.push(dummy.matrix.clone());
         } else {
           // Rooftop HVAC mechanical units on flat-topped towers
           for (const [ox, oz] of [[-0.22, -0.18], [0.2, 0.22]]) {
@@ -595,13 +975,15 @@ export class ChunkManager {
             dummy.rotation.set(0, 0, 0);
             dummy.scale.set(Math.min(5, b.width * 0.24), 2.2, Math.min(4.2, b.depth * 0.22));
             dummy.updateMatrix();
-            hvacMatrices.push(dummy.matrix.clone());
+            batch.hvacs.push(dummy.matrix.clone());
           }
           // Rooftop painted H Helipad on wide tall towers
           if (b.width > 18 && b.depth > 18 && b.height > 55 && hash2D(cx + bIdx, cz, 9411) > 0.55) {
-            const pad = new THREE.Mesh(this.helipadGeo, this.helipadMat);
-            pad.position.set(b.x, b.baseY + b.height + 0.12, b.z);
-            group.add(pad);
+            dummy.position.set(b.x, b.baseY + b.height + 0.12, b.z);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(1, 1, 1);
+            dummy.updateMatrix();
+            batch.helipads.push(dummy.matrix.clone());
           }
         }
 
@@ -612,12 +994,12 @@ export class ChunkManager {
           dummy.rotation.set(0, 0, 0);
           dummy.scale.set(1, spireH, 1);
           dummy.updateMatrix();
-          spireMatrices.push(dummy.matrix.clone());
+          batch.spires.push(dummy.matrix.clone());
 
           dummy.position.set(b.x, topY + spireH + 0.4, b.z);
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
-          beaconMatrices.push(dummy.matrix.clone());
+          batch.beacons.push(dummy.matrix.clone());
         }
 
         if (b.style === 'neon' || b.height > 70) {
@@ -625,91 +1007,37 @@ export class ChunkManager {
           dummy.rotation.set(0, 0, 0);
           dummy.scale.set(b.width + 0.35, 1.15, b.depth + 0.35);
           dummy.updateMatrix();
-          neonMatrices.push({ mat: dummy.matrix.clone(), color: b.accentColor });
+          batch.neons.push({ mat: dummy.matrix.clone(), color: b.accentColor });
         }
 
         // Glowing Neon Billboards mounted onto prominent downtown towers facing the avenues
         if (bIdx === 0 && b.height > 32 && b.width > 17 && hash2D(cx, cz, 9521) > 0.42) {
-          const bbMat = this.billboardMats[Math.abs(cx * 3 + cz * 7) % this.billboardMats.length];
+          const matIdx = Math.abs(cx * 3 + cz * 7) % this.billboardMats.length;
           const bbY = b.baseY + Math.min(26, b.height * 0.42);
           const faceWest = b.x > 0;
-          const bb = new THREE.Mesh(this.billboardGeo, bbMat);
+          dummy.scale.set(1, 1, 1);
           if (Math.abs(cx) <= 1) {
-            // Face the main central avenue (X=0)
-            bb.position.set(faceWest ? b.minX - 0.35 : b.maxX + 0.35, bbY, b.z);
-            bb.rotation.y = faceWest ? -Math.PI / 2 : Math.PI / 2;
+            dummy.position.set(faceWest ? b.minX - 0.35 : b.maxX + 0.35, bbY, b.z);
+            dummy.rotation.set(0, faceWest ? -Math.PI / 2 : Math.PI / 2, 0);
           } else {
-            // Face south (+Z) toward oncoming traffic
-            bb.position.set(b.x, bbY, b.maxZ + 0.35);
+            dummy.position.set(b.x, bbY, b.maxZ + 0.35);
+            dummy.rotation.set(0, 0, 0);
           }
-          group.add(bb);
-        }
-      }
-
-      for (const [style, list] of byStyle) {
-        const mesh = new THREE.InstancedMesh(
-          this.unitBoxGeo,
-          this.facadeSet.materials[style],
-          list.length
-        );
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        for (let i = 0; i < list.length; i++) {
-          const b = list[i];
-          dummy.position.set(b.x, b.baseY, b.z);
-          dummy.rotation.set(0, 0, 0);
-          dummy.scale.set(b.width, b.height, b.depth);
           dummy.updateMatrix();
-          mesh.setMatrixAt(i, dummy.matrix);
+          let bbList = batch.billboardsByMat.get(matIdx);
+          if (!bbList) {
+            bbList = [];
+            batch.billboardsByMat.set(matIdx, bbList);
+          }
+          bbList.push(dummy.matrix.clone());
         }
-        group.add(mesh);
-      }
-
-      if (crownMatrices.length > 0) {
-        const crowns = new THREE.InstancedMesh(this.unitBoxGeo, this.crownMat, crownMatrices.length);
-        crowns.castShadow = true;
-        for (let i = 0; i < crownMatrices.length; i++) crowns.setMatrixAt(i, crownMatrices[i]);
-        group.add(crowns);
-      }
-
-      if (hvacMatrices.length > 0) {
-        const hvacs = new THREE.InstancedMesh(this.unitBoxGeo, this.hvacMat, hvacMatrices.length);
-        for (let i = 0; i < hvacMatrices.length; i++) hvacs.setMatrixAt(i, hvacMatrices[i]);
-        group.add(hvacs);
-      }
-
-      if (spireMatrices.length > 0) {
-        const spires = new THREE.InstancedMesh(this.spireGeo, this.spireMat, spireMatrices.length);
-        for (let i = 0; i < spireMatrices.length; i++) spires.setMatrixAt(i, spireMatrices[i]);
-        group.add(spires);
-      }
-
-      if (beaconMatrices.length > 0) {
-        const beacons = new THREE.InstancedMesh(this.beaconGeo, this.beaconMat, beaconMatrices.length);
-        for (let i = 0; i < beaconMatrices.length; i++) beacons.setMatrixAt(i, beaconMatrices[i]);
-        group.add(beacons);
-      }
-
-      if (neonMatrices.length > 0) {
-        const neons = new THREE.InstancedMesh(this.unitBoxGeo, this.neonTrimMat, neonMatrices.length);
-        const c = new THREE.Color();
-        for (let i = 0; i < neonMatrices.length; i++) {
-          neons.setMatrixAt(i, neonMatrices[i].mat);
-          c.setHex(neonMatrices[i].color);
-          neons.setColorAt(i, c);
-        }
-        group.add(neons);
       }
     }
 
-    // Streetlamps + Crisp Painted Road Markings + Boulevard Planter Trees
+    // Crisp Painted Road Markings along block's N and W avenues
     const halfRoad = CITY_CONFIG.ROAD_WIDTH * 0.5;
     const roadY = CITY_CONFIG.GROUND_Y + 0.035;
-
-    // Crisp double-yellow centerlines + dashed white lane dividers + zebra crosswalk bars along block's N and W avenues
-    const yellowMats: THREE.Matrix4[] = [];
-    const whiteMats: THREE.Matrix4[] = [];
-    const segLen = size - CITY_CONFIG.ROAD_WIDTH - 4; // Road stretch between intersections
+    const segLen = size - CITY_CONFIG.ROAD_WIDTH - 4;
 
     // West avenue (running N-S at x = originX)
     for (const off of [-0.24, 0.24]) {
@@ -717,7 +1045,7 @@ export class ChunkManager {
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(0.16, 1, segLen);
       dummy.updateMatrix();
-      yellowMats.push(dummy.matrix.clone());
+      batch.yellowStripes.push(dummy.matrix.clone());
     }
     for (const laneOff of [-halfRoad * 0.5, halfRoad * 0.5]) {
       for (let d = 18; d <= size - 18; d += 11) {
@@ -725,7 +1053,7 @@ export class ChunkManager {
         dummy.rotation.set(0, 0, 0);
         dummy.scale.set(0.16, 1, 4.2);
         dummy.updateMatrix();
-        whiteMats.push(dummy.matrix.clone());
+        batch.whiteStripes.push(dummy.matrix.clone());
       }
     }
 
@@ -735,7 +1063,7 @@ export class ChunkManager {
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(segLen, 1, 0.16);
       dummy.updateMatrix();
-      yellowMats.push(dummy.matrix.clone());
+      batch.yellowStripes.push(dummy.matrix.clone());
     }
     for (const laneOff of [-halfRoad * 0.5, halfRoad * 0.5]) {
       for (let d = 18; d <= size - 18; d += 11) {
@@ -743,7 +1071,7 @@ export class ChunkManager {
         dummy.rotation.set(0, 0, 0);
         dummy.scale.set(4.2, 1, 0.16);
         dummy.updateMatrix();
-        whiteMats.push(dummy.matrix.clone());
+        batch.whiteStripes.push(dummy.matrix.clone());
       }
     }
 
@@ -753,19 +1081,13 @@ export class ChunkManager {
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(0.75, 1, 2.8);
       dummy.updateMatrix();
-      whiteMats.push(dummy.matrix.clone());
+      batch.whiteStripes.push(dummy.matrix.clone());
 
       dummy.position.set(originX + halfRoad + 1.4, roadY, originZ + bar);
       dummy.scale.set(2.8, 1, 0.75);
       dummy.updateMatrix();
-      whiteMats.push(dummy.matrix.clone());
+      batch.whiteStripes.push(dummy.matrix.clone());
     }
-
-    const yMesh = new THREE.InstancedMesh(this.roadStripeGeo, this.yellowStripeMat, yellowMats.length);
-    for (let i = 0; i < yellowMats.length; i++) yMesh.setMatrixAt(i, yellowMats[i]);
-    const wMesh = new THREE.InstancedMesh(this.roadStripeGeo, this.whiteStripeMat, whiteMats.length);
-    for (let i = 0; i < whiteMats.length; i++) wMesh.setMatrixAt(i, whiteMats[i]);
-    group.add(yMesh, wMesh);
 
     const lampOffset = halfRoad + 1.5;
     const ly = CITY_CONFIG.GROUND_Y + 0.16;
@@ -779,21 +1101,18 @@ export class ChunkManager {
       [originX + size - 26, originZ + size - lampOffset, -Math.PI / 2],
     ];
 
-    const poles = new THREE.InstancedMesh(this.lampPoleGeo, this.lampPoleMat, lampCoords.length);
-    const bulbs = new THREE.InstancedMesh(this.lampBulbGeo, this.lampBulbMat, lampCoords.length);
     for (let i = 0; i < lampCoords.length; i++) {
       const [lx, lz, rotY] = lampCoords[i];
       dummy.position.set(lx, ly, lz);
       dummy.rotation.set(0, rotY, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
-      poles.setMatrixAt(i, dummy.matrix);
+      batch.lampPoles.push(dummy.matrix.clone());
 
       dummy.position.set(lx - Math.cos(rotY) * 0.55, ly + 6.3, lz + Math.sin(rotY) * 0.55);
       dummy.updateMatrix();
-      bulbs.setMatrixAt(i, dummy.matrix);
+      batch.lampBulbs.push(dummy.matrix.clone());
     }
-    group.add(poles, bulbs);
 
     // Sidewalk concrete tree planters with manicured urban trees
     const planterOffset = halfRoad + 2.5;
@@ -803,83 +1122,85 @@ export class ChunkManager {
       [originX + 40, originZ + planterOffset],
       [originX + 40, originZ + size - planterOffset],
     ];
-    const planters = new THREE.InstancedMesh(this.planterGeo, this.planterMat, planterSpots.length);
-    const pTrunks = new THREE.InstancedMesh(this.trunkGeo, this.trunkMat, planterSpots.length);
-    const pBushes = new THREE.InstancedMesh(this.bushGeo, this.bushMat, planterSpots.length);
-    pBushes.castShadow = true;
     for (let i = 0; i < planterSpots.length; i++) {
       const [px, pz] = planterSpots[i];
       dummy.position.set(px, ly, pz);
       dummy.rotation.set(0, i * 1.1, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
-      planters.setMatrixAt(i, dummy.matrix);
-      pBushes.setMatrixAt(i, dummy.matrix);
+      const baseMat = dummy.matrix.clone();
+      batch.planters.push(baseMat);
+      batch.planterBushes.push(baseMat);
 
       dummy.scale.set(0.55, 0.72, 0.55);
       dummy.updateMatrix();
-      pTrunks.setMatrixAt(i, dummy.matrix);
+      batch.planterTrunks.push(dummy.matrix.clone());
     }
-    group.add(planters, pTrunks, pBushes);
 
     // Dual-axis Cantilevered 3-Lens Intersection Traffic Signals at the NW corner of the block
     const parity = (((cx + cz) & 1) as 0 | 1);
     const tlX = originX + halfRoad + 1.4;
     const tlZ = originZ + halfRoad + 1.4;
-    const tlPole = new THREE.Mesh(this.lampPoleGeo, this.lampPoleMat);
-    tlPole.position.set(tlX, ly, tlZ);
-    tlPole.scale.y = 1.06;
+
+    dummy.position.set(tlX, ly, tlZ);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1.06, 1);
+    dummy.updateMatrix();
+    batch.signalPoles.push(dummy.matrix.clone());
 
     // North-South signal arm overhanging the N-S avenue (visible to Z-axis traffic)
-    const nsArm = new THREE.Mesh(this.trafficArmGeo, this.lampPoleMat);
-    nsArm.position.set(tlX - 2.8, ly + 6.45, tlZ);
-    const nsBox = new THREE.Mesh(this.trafficBoxGeo, this.crownMat);
-    nsBox.position.set(tlX - 4.4, ly + 5.75, tlZ);
-    const nsMats = this.signalLensMats[parity].ns;
-    const nsRed = new THREE.Mesh(this.trafficLensGeo, nsMats.red);
-    nsRed.position.set(tlX - 4.4, ly + 6.18, tlZ);
-    const nsYellow = new THREE.Mesh(this.trafficLensGeo, nsMats.yellow);
-    nsYellow.position.set(tlX - 4.4, ly + 5.75, tlZ);
-    const nsGreen = new THREE.Mesh(this.trafficLensGeo, nsMats.green);
-    nsGreen.position.set(tlX - 4.4, ly + 5.32, tlZ);
+    dummy.scale.set(1, 1, 1);
+    dummy.rotation.set(0, 0, 0);
+    dummy.position.set(tlX - 2.8, ly + 6.45, tlZ);
+    dummy.updateMatrix();
+    batch.signalArms.push(dummy.matrix.clone());
+
+    dummy.position.set(tlX - 4.4, ly + 5.75, tlZ);
+    dummy.updateMatrix();
+    batch.signalBoxes.push(dummy.matrix.clone());
+
+    const lensOffsets: Array<[SignalColor, number]> = [
+      ['red', 6.18],
+      ['yellow', 5.75],
+      ['green', 5.32],
+    ];
+    for (const [col, yOff] of lensOffsets) {
+      dummy.position.set(tlX - 4.4, ly + yOff, tlZ);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      batch.signalLenses.push({
+        matrix: dummy.matrix.clone(),
+        parity,
+        axis: 'ns',
+        color: col,
+      });
+    }
 
     // East-West signal arm overhanging the E-W avenue (visible to X-axis traffic)
-    const ewArm = new THREE.Mesh(this.trafficArmGeo, this.lampPoleMat);
-    ewArm.position.set(tlX, ly + 6.45, tlZ - 2.8);
-    ewArm.rotation.y = Math.PI / 2;
-    const ewBox = new THREE.Mesh(this.trafficBoxGeo, this.crownMat);
-    ewBox.position.set(tlX, ly + 5.75, tlZ - 4.4);
-    ewBox.rotation.y = Math.PI / 2;
-    const ewMats = this.signalLensMats[parity].ew;
-    const ewRed = new THREE.Mesh(this.trafficLensGeo, ewMats.red);
-    ewRed.position.set(tlX, ly + 6.18, tlZ - 4.4);
-    ewRed.rotation.y = Math.PI / 2;
-    const ewYellow = new THREE.Mesh(this.trafficLensGeo, ewMats.yellow);
-    ewYellow.position.set(tlX, ly + 5.75, tlZ - 4.4);
-    ewYellow.rotation.y = Math.PI / 2;
-    const ewGreen = new THREE.Mesh(this.trafficLensGeo, ewMats.green);
-    ewGreen.position.set(tlX, ly + 5.32, tlZ - 4.4);
-    ewGreen.rotation.y = Math.PI / 2;
+    dummy.rotation.set(0, Math.PI / 2, 0);
+    dummy.position.set(tlX, ly + 6.45, tlZ - 2.8);
+    dummy.updateMatrix();
+    batch.signalArms.push(dummy.matrix.clone());
 
-    group.add(
-      tlPole,
-      nsArm,
-      nsBox,
-      nsRed,
-      nsYellow,
-      nsGreen,
-      ewArm,
-      ewBox,
-      ewRed,
-      ewYellow,
-      ewGreen
-    );
+    dummy.position.set(tlX, ly + 5.75, tlZ - 4.4);
+    dummy.updateMatrix();
+    batch.signalBoxes.push(dummy.matrix.clone());
 
-    // Central Park lush multi-tier pine & autumn-gold groves
+    for (const [col, yOff] of lensOffsets) {
+      dummy.position.set(tlX, ly + yOff, tlZ - 4.4);
+      dummy.rotation.set(0, Math.PI / 2, 0);
+      dummy.updateMatrix();
+      batch.signalLenses.push({
+        matrix: dummy.matrix.clone(),
+        parity,
+        axis: 'ew',
+        color: col,
+      });
+    }
+
+    // Central Park lush multi-tier pine & autumn-gold groves (batched into cityBatch)
     if (isCentralParkBlock(cx, cz)) {
       const rng = createRng((cx * 928371) ^ (cz * 182736) ^ 0x12345);
-      const treeMats: THREE.Matrix4[] = [];
-      const treeColors: number[] = [];
       const parkPalette = [0x2d6a4f, 0x3b8c52, 0x40916c, 0x74a644, 0xd97706];
 
       for (let i = 0; i < 28; i++) {
@@ -894,8 +1215,8 @@ export class ChunkManager {
         dummy.rotation.set(0, rng() * Math.PI * 2, 0);
         dummy.scale.set(sc, sc * yStretch, sc);
         dummy.updateMatrix();
-        treeMats.push(dummy.matrix.clone());
-        treeColors.push(parkPalette[Math.floor(rng() * parkPalette.length)]);
+        batch.parkTreeMats.push(dummy.matrix.clone());
+        batch.parkTreeColors.push(parkPalette[Math.floor(rng() * parkPalette.length)]);
         propColliders.push({
           x: tx,
           z: tz,
@@ -905,8 +1226,9 @@ export class ChunkManager {
           kind: 'tree',
         });
       }
-      this.addMultiTierTrees(group, treeMats, treeColors);
     }
+
+    return batch;
   }
 
   private populateWildernessChunk(
@@ -1021,7 +1343,7 @@ export class ChunkManager {
 
     if (rockMatrices.length > 0) {
       const rocks = new THREE.InstancedMesh(this.rockGeo, this.rockMat, rockMatrices.length);
-      rocks.castShadow = true;
+      rocks.castShadow = false;
       rocks.receiveShadow = true;
       for (let i = 0; i < rockMatrices.length; i++) rocks.setMatrixAt(i, rockMatrices[i]);
       group.add(rocks);
@@ -1063,9 +1385,8 @@ export class ChunkManager {
     const trunks = new THREE.InstancedMesh(this.trunkGeo, this.trunkMat, matrices.length);
     const lower = new THREE.InstancedMesh(this.foliageLowerGeo, this.foliageMat, matrices.length);
     const upper = new THREE.InstancedMesh(this.foliageUpperGeo, this.foliageMat, matrices.length);
-    trunks.castShadow = true;
+    // Cast shadows from main lower foliage canopy only to keep shadow passes fast
     lower.castShadow = true;
-    upper.castShadow = true;
     lower.receiveShadow = true;
 
     const c = new THREE.Color();
@@ -1129,32 +1450,20 @@ export class ChunkManager {
 
   private disposeChunk(chunk: LoadedChunk): void {
     this.group.remove(chunk.group);
+    if (chunk.cityBatch !== null) {
+      this.cityBatchDirty = true;
+    }
     chunk.group.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        if (
-          obj.geometry !== this.unitBoxGeo &&
-          obj.geometry !== this.spireGeo &&
-          obj.geometry !== this.beaconGeo &&
-          obj.geometry !== this.lampPoleGeo &&
-          obj.geometry !== this.lampBulbGeo &&
-          obj.geometry !== this.trafficArmGeo &&
-          obj.geometry !== this.trafficBoxGeo &&
-          obj.geometry !== this.planterGeo &&
-          obj.geometry !== this.bushGeo &&
-          obj.geometry !== this.trunkGeo &&
-          obj.geometry !== this.foliageLowerGeo &&
-          obj.geometry !== this.foliageUpperGeo &&
-          obj.geometry !== this.cactusTrunkGeo &&
-          obj.geometry !== this.cactusArmGeo &&
-          obj.geometry !== this.rockGeo &&
-          obj.geometry !== this.postGeo &&
-          obj.geometry !== this.billboardGeo &&
-          obj.geometry !== this.helipadGeo &&
-          obj.geometry !== this.roadStripeGeo
-        ) {
-          obj.geometry.dispose();
-        }
+      if (obj instanceof THREE.InstancedMesh) {
+        obj.dispose();
+      }
+      if (obj instanceof THREE.Mesh && !this.sharedGeometries.has(obj.geometry)) {
+        obj.geometry.dispose();
       }
     });
   }
+}
+
+function compareMissingChunkSlots(a: MissingChunkSlot, b: MissingChunkSlot): number {
+  return a.dist2 - b.dist2;
 }

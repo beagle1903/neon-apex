@@ -2,23 +2,24 @@ import * as THREE from 'three';
 import { Input } from '../engine/input';
 import { ChunkManager } from '../world/chunkManager';
 import { SkySystem } from '../world/sky';
-import { WeatherAtmosphere, WeatherSystem } from '../world/weather';
+import { WeatherSystem } from '../world/weather';
 import { LandmarksSystem } from '../world/landmarks';
 import { AmbientLifeSystem } from '../world/ambientLife';
 import { DestructibleSystem } from '../world/destructibles';
 import { PoliceSystem } from '../world/policeSystem';
 import { PedestrianSystem } from '../world/pedestrians';
 import { SkyLifeSystem } from '../world/skyDrones';
-import { CITY_CIRCUIT_CHECKPOINTS, CITY_CONFIG, isInCityBounds } from '../world/cityData';
 import { CarPhysics } from '../vehicle/carPhysics';
 import { CarMesh } from '../vehicle/carMesh';
 import { ParticleSystem } from '../vfx/particles';
+import { VehicleVfxController } from '../vfx/vehicleVfx';
 import { EngineAudio } from '../audio/engineAudio';
 import { ChaseCamera } from '../camera/chaseCamera';
 import { Hud } from '../ui/hud';
 import { Minimap } from '../ui/minimap';
 import { SettingsMenu } from '../ui/settingsMenu';
 import { MissionMenu } from '../ui/missionMenu';
+import { CircuitRaceController } from './circuitRace';
 import {
   CargoImpactSource,
   MissionDefinition,
@@ -45,6 +46,8 @@ export class DrivingGame {
   private readonly carPhysics: CarPhysics;
   private readonly carMesh: CarMesh;
   private readonly particles: ParticleSystem;
+  private readonly vehicleVfx = new VehicleVfxController();
+  private readonly circuitRace = new CircuitRaceController();
   private readonly audio: EngineAudio;
   private readonly chaseCam: ChaseCamera;
   private readonly hud: Hud;
@@ -59,20 +62,9 @@ export class DrivingGame {
   private skipMenuOpenFrames = 0;
 
   private elapsed = 0;
-  private particleTimer = 0;
-  private sprayTimer = 0;
-  private skidTimer = 0;
-  private smokeTimer = 0;
-  private bubbleTimer = 0;
+  private lastFrameDt = 0;
   private wreckResetTimer = 0;
   private submergedResetTimer = 0;
-
-  // City Circuit racing state
-  private nextCheckpointIdx = 0;
-  private lapNumber = 1;
-  private lapRunning = false;
-  private lapTimeSec = 0;
-  private bestLapSec: number | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -173,12 +165,23 @@ export class DrivingGame {
     this.settingsStore.subscribe((next) => this.applySettings(next, false));
 
     this.chunks.initAround(this.carPhysics.position.x, this.carPhysics.position.z);
-    this.carMesh.sync(this.carPhysics, this.sky.nightFactor, 0);
+    this.carMesh.sync(this.carPhysics, this.sky.nightFactor, 0, 0, 0);
     this.chaseCam.snap(this.camera, this.carPhysics);
 
     const unlock = () => this.audio.unlock();
     window.addEventListener('keydown', unlock, { once: true });
     window.addEventListener('pointerdown', unlock, { once: true });
+  }
+
+  getRenderStats() {
+    return {
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures,
+      chunksLoaded: this.chunks.getLoadedChunkCount(),
+      viewRadius: this.settingsStore.get().viewRadius,
+    };
   }
 
   resize(width: number, height: number): void {
@@ -243,6 +246,7 @@ export class DrivingGame {
   update(dt: number): void {
     // Pause, Settings (Esc/O) & Mission Picker (J) dialog toggles
     if (this.isPaused) {
+      this.lastFrameDt = 0;
       if (this.settingsMenu.isOpen && this.input.wasPressed('KeyO')) {
         this.settingsMenu.close();
       } else if (this.missionMenu.isOpen && this.input.wasPressed('KeyJ')) {
@@ -255,28 +259,27 @@ export class DrivingGame {
     if (this.skipMenuOpenFrames > 0) {
       this.skipMenuOpenFrames--;
     } else if (this.input.wasPressed('Escape') || this.input.wasPressed('KeyO')) {
+      this.lastFrameDt = 0;
       this.settingsMenu.open();
       this.input.endFrame();
       return;
     } else if (this.input.wasPressed('KeyJ')) {
+      this.lastFrameDt = 0;
       this.missionMenu.open();
       this.input.endFrame();
       return;
     }
 
+    this.lastFrameDt = dt;
     this.elapsed += dt;
-    if (this.lapRunning) {
-      this.lapTimeSec += dt;
-    }
+    this.circuitRace.update(dt);
 
     // Fast-travel to iconic locations (1-4)
     let teleportedThisFrame = false;
     if (this.input.wasPressed('Digit1')) {
       this.missions.cancelMission();
       this.teleportAndLoad(0, 18, 0, 'NEO METRO CITY CIRCUIT');
-      this.nextCheckpointIdx = 0;
-      this.lapRunning = false;
-      this.lapTimeSec = 0;
+      this.circuitRace.resetRun();
       teleportedThisFrame = true;
     } else if (this.input.wasPressed('Digit2')) {
       this.missions.cancelMission();
@@ -646,7 +649,16 @@ export class DrivingGame {
     }
 
     // Check City Circuit Checkpoint progression
-    this.checkCircuitCheckpoint();
+    const cpEvent = this.circuitRace.checkCheckpoint(
+      this.carPhysics.position.x,
+      this.carPhysics.position.z
+    );
+    if (cpEvent) {
+      this.audio.playGateChime();
+      this.carPhysics.boost = Math.min(100, this.carPhysics.boost + cpEvent.boostGain);
+      this.carPhysics.totalScore += cpEvent.scoreGain;
+      this.hud.showToast(cpEvent.toast);
+    }
 
     // Check wilderness highway boost gate
     const gate = this.chunks.checkGatePickup(
@@ -679,7 +691,13 @@ export class DrivingGame {
     }
     const activeWeather = this.weather.getAtmosphere();
 
-    this.emitVehicleVfx(dt, activeWeather);
+    this.vehicleVfx.update(
+      dt,
+      this.carPhysics,
+      activeWeather,
+      this.particles,
+      DENSITY_MULTIPLIERS[this.settingsStore.get().weatherDensity]
+    );
 
     // Update world, landmarks, sky, car mesh, particles, audio, and camera
     this.chunks.update(
@@ -688,7 +706,12 @@ export class DrivingGame {
       this.elapsed,
       this.sky.nightFactor
     );
-    this.landmarks.update(dt, this.elapsed, this.nextCheckpointIdx, this.sky.nightFactor);
+    this.landmarks.update(
+      dt,
+      this.elapsed,
+      this.circuitRace.nextCheckpointIndex,
+      this.sky.nightFactor
+    );
     this.sky.update(dt, this.carPhysics.position, activeWeather);
     const carHeadlightFactor = Math.min(
       1,
@@ -698,7 +721,7 @@ export class DrivingGame {
       )
     );
     const rainLightFactor = Math.max(activeWeather.precipIntensity, activeWeather.fogFactor * 0.6);
-    this.carMesh.sync(this.carPhysics, carHeadlightFactor, this.elapsed, rainLightFactor);
+    this.carMesh.sync(this.carPhysics, carHeadlightFactor, this.elapsed, rainLightFactor, dt);
     this.particles.update(dt);
     const policeTelemetry = this.police.getTelemetry();
     this.audio.update(
@@ -723,7 +746,7 @@ export class DrivingGame {
     this.renderer.render(this.scene, this.camera);
     this.settingsMenu.updateFps(fps);
     this.hud.update(
-      this.isPaused ? 0 : 1 / Math.max(20, fps),
+      this.isPaused ? 0 : this.lastFrameDt,
       this.carPhysics,
       fps,
       this.sky.getTimeLabel(),
@@ -732,22 +755,17 @@ export class DrivingGame {
       this.destructibles.getBillboardProgress(),
       this.chaseCam.mode,
       this.audio.muted,
-      {
-        zoneName: this.getCurrentZoneName(),
-        checkpointIndex: this.nextCheckpointIdx,
-        totalCheckpoints: CITY_CIRCUIT_CHECKPOINTS.length,
-        lapNumber: this.lapNumber,
-        lapTimeSec: this.lapTimeSec,
-        bestLapSec: this.bestLapSec,
-      },
+      this.circuitRace.getTelemetry(this.carPhysics.position.x, this.carPhysics.position.z),
       this.missions.getTelemetry(this.carPhysics.position),
-      this.police.getTelemetry()
+      this.police.getTelemetry(),
+      this.renderer.info.render.calls,
+      this.renderer.info.memory.geometries
     );
     this.minimap.render(
       this.carPhysics.position.x,
       this.carPhysics.position.z,
       this.carPhysics.yaw,
-      this.nextCheckpointIdx,
+      this.circuitRace.nextCheckpointIndex,
       this.ambientLife.getTrafficPoints(),
       this.missions.getMinimapOverlay(),
       this.elapsed,
@@ -762,23 +780,7 @@ export class DrivingGame {
     this.hud.flashDamage(impact);
 
     const densityScale = DENSITY_MULTIPLIERS[this.settingsStore.get().weatherDensity];
-
-    // Metallic crash sparks burst
-    const sparkCount = Math.max(2, Math.round(Math.min(14, 5 + Math.round(impact * 10)) * densityScale));
-    for (let i = 0; i < sparkCount; i++) {
-      this.particles.spawnPuff(
-        this.carPhysics.position.x,
-        this.carPhysics.position.y + 0.15,
-        this.carPhysics.position.z,
-        (Math.random() - 0.5) * 11,
-        2.2 + Math.random() * 4.5,
-        (Math.random() - 0.5) * 11,
-        i % 2 === 0 ? 0xf59e0b : 0xfef08a,
-        0.18,
-        0.38,
-        0.34
-      );
-    }
+    this.vehicleVfx.spawnCrashSparks(this.carPhysics, impact, this.particles, densityScale);
 
     if (this.carPhysics.isWrecked) {
       this.wreckResetTimer = 1.65;
@@ -789,23 +791,7 @@ export class DrivingGame {
         wreckFail ? 'CAR WRECKED — MISSION FAILED' : 'CAR WRECKED (100%) — RESETTING...',
         true
       );
-
-      // Dramatic fireball & heavy dark smoke plume on 100% wreck
-      for (let i = 0; i < 18; i++) {
-        const isFire = i < 8;
-        this.particles.spawnPuff(
-          this.carPhysics.position.x + (Math.random() - 0.5) * 1.4,
-          this.carPhysics.position.y + 0.35,
-          this.carPhysics.position.z + (Math.random() - 0.5) * 1.4,
-          (Math.random() - 0.5) * 7,
-          2.5 + Math.random() * 5,
-          (Math.random() - 0.5) * 7,
-          isFire ? 0xf97316 : 0x1f2937,
-          isFire ? 0.55 : 0.7,
-          isFire ? 1.6 : 2.6,
-          isFire ? 0.55 : 1.15
-        );
-      }
+      this.vehicleVfx.spawnWreckFireball(this.carPhysics, this.particles);
     } else {
       this.audio.playCrashCrunch(impact);
       this.hud.showToast(
@@ -890,246 +876,5 @@ export class DrivingGame {
     this.chunks.initAround(x, z);
     this.chaseCam.snap(this.camera, this.carPhysics);
     this.hud.showToast(label);
-  }
-
-  private checkCircuitCheckpoint(): void {
-    const cp = CITY_CIRCUIT_CHECKPOINTS[this.nextCheckpointIdx];
-    if (!cp) return;
-    const dx = this.carPhysics.position.x - cp.x;
-    const dz = this.carPhysics.position.z - cp.z;
-    if (dx * dx + dz * dz < 16 * 16) {
-      this.audio.playGateChime();
-      this.carPhysics.boost = Math.min(100, this.carPhysics.boost + 35);
-
-      if (this.nextCheckpointIdx === 0) {
-        if (this.lapRunning && this.lapTimeSec > 8) {
-          // Completed a full lap!
-          if (this.bestLapSec === null || this.lapTimeSec < this.bestLapSec) {
-            this.bestLapSec = this.lapTimeSec;
-            this.hud.showToast(`NEW BEST LAP! +1500`);
-          } else {
-            this.hud.showToast(`LAP ${this.lapNumber} COMPLETE! +1500`);
-          }
-          this.carPhysics.totalScore += 1500;
-          this.lapNumber += 1;
-          this.lapTimeSec = 0;
-        } else {
-          this.lapRunning = true;
-          this.lapTimeSec = 0;
-          this.hud.showToast('CITY CIRCUIT STARTED!');
-        }
-      } else {
-        this.carPhysics.totalScore += 200;
-        const label = cp.label
-          ? `${cp.label} (${this.nextCheckpointIdx}/${CITY_CIRCUIT_CHECKPOINTS.length})`
-          : `CHECKPOINT ${this.nextCheckpointIdx}/${CITY_CIRCUIT_CHECKPOINTS.length}`;
-        this.hud.showToast(label);
-      }
-
-      this.nextCheckpointIdx = (this.nextCheckpointIdx + 1) % CITY_CIRCUIT_CHECKPOINTS.length;
-    }
-  }
-
-  private getCurrentZoneName(): string {
-    const x = this.carPhysics.position.x;
-    const z = this.carPhysics.position.z;
-
-    if (z <= CITY_CONFIG.BRIDGE_START_Z && z >= CITY_CONFIG.BRIDGE_END_Z && Math.abs(x) < 28) {
-      return 'GOLDEN BAY BRIDGE';
-    }
-    if (z < CITY_CONFIG.BRIDGE_END_Z) {
-      return 'ALPINE PEAKS';
-    }
-    if (isInCityBounds(x, z)) {
-      if (x > -72 && x < 72 && z > 88 && z < 232) return 'CENTRAL PARK';
-      if (z < -360) return 'HARBOR WATERFRONT';
-      if (Math.hypot(x - 40, z + 200) < 120) return 'APEX PLAZA';
-      return 'NEO METRO DOWNTOWN';
-    }
-    if (x < -480) return 'RED-ROCK CANYON';
-    return 'COASTAL HIGHLANDS';
-  }
-
-  private emitVehicleVfx(dt: number, weather: WeatherAtmosphere): void {
-    this.particleTimer += dt;
-    this.sprayTimer += dt;
-    this.skidTimer += dt;
-    this.smokeTimer += dt;
-    this.bubbleTimer += dt;
-
-    const vfxScale = DENSITY_MULTIPLIERS[this.settingsStore.get().weatherDensity];
-
-    // Rising foam & bubbles while sinking underwater
-    if (this.carPhysics.isSubmerged) {
-      if (this.bubbleTimer >= 0.085 / vfxScale) {
-        this.bubbleTimer = 0;
-        this.particles.spawnWaterBubble(
-          this.carPhysics.position.x,
-          this.carPhysics.submergedWaterY,
-          this.carPhysics.position.z
-        );
-      }
-      return;
-    }
-
-    // Progressive engine hood smoke & fire sparks based on damage %
-    const smokeInterval = (this.carPhysics.isWrecked ? 0.04 : 0.075) / vfxScale;
-    if (this.carPhysics.damage >= 35 && this.smokeTimer >= smokeInterval) {
-      this.smokeTimer = 0;
-      const fwd = this.carPhysics.getForward();
-      const hoodX = this.carPhysics.position.x + fwd.x * 1.15;
-      const hoodY = this.carPhysics.position.y + 0.72;
-      const hoodZ = this.carPhysics.position.z + fwd.z * 1.15;
-      const severe = this.carPhysics.damage >= 70;
-
-      this.particles.spawnPuff(
-        hoodX + (Math.random() - 0.5) * 0.55,
-        hoodY,
-        hoodZ + (Math.random() - 0.5) * 0.55,
-        (Math.random() - 0.5) * 1.3,
-        3.2 + Math.random() * 1.8,
-        (Math.random() - 0.5) * 1.3,
-        severe ? 0x1e242b : 0xdbe4ee,
-        0.45,
-        severe ? 2.25 : 1.55,
-        severe ? 1.2 : 0.95
-      );
-
-      if (severe && Math.random() < (this.carPhysics.isWrecked ? 0.85 : 0.45)) {
-        this.particles.spawnPuff(
-          hoodX + (Math.random() - 0.5) * 0.4,
-          hoodY + 0.1,
-          hoodZ + (Math.random() - 0.5) * 0.4,
-          (Math.random() - 0.5) * 1.5,
-          2.6 + Math.random() * 1.6,
-          (Math.random() - 0.5) * 1.5,
-          Math.random() < 0.5 ? 0xf97316 : 0xfacc15,
-          0.3,
-          0.9,
-          0.45
-        );
-      }
-    }
-
-    const rearL = this.carPhysics.wheels[2];
-    const rearR = this.carPhysics.wheels[3];
-    const onOffroad =
-      this.carPhysics.surface === 'grass' ||
-      this.carPhysics.surface === 'sand' ||
-      this.carPhysics.surface === 'shoulder';
-
-    // Wet-road water spray / Alpine snow rooster tails behind grounded tires at speed
-    const isSnowSpray = weather.snowFactor > 0.35;
-    const sprayStrength = isSnowSpray ? weather.snowFactor : weather.wetness;
-    const onSpraySurface =
-      this.carPhysics.surface === 'road' ||
-      this.carPhysics.surface === 'bridge' ||
-      this.carPhysics.surface === 'ramp' ||
-      this.carPhysics.surface === 'shoulder' ||
-      (isSnowSpray && onOffroad);
-    if (
-      onSpraySurface &&
-      sprayStrength > 0.18 &&
-      this.carPhysics.speedKmh > 26 &&
-      this.sprayTimer >= 0.04 / vfxScale
-    ) {
-      this.sprayTimer = 0;
-      const fwd = this.carPhysics.getForward();
-      const speedNorm = Math.min(1, (this.carPhysics.speedKmh - 24) / 140);
-      const sprayIntensity = sprayStrength * (0.35 + speedNorm * 0.65);
-      const backSpeed = Math.min(10, this.carPhysics.speedKmh * 0.055);
-      for (const w of [rearL, rearR]) {
-        if (!w.grounded) continue;
-        this.particles.spawnTireSpray(
-          w.worldPos.x - fwd.x * 0.35,
-          w.worldPos.y - 0.22,
-          w.worldPos.z - fwd.z * 0.35,
-          -fwd.x * backSpeed,
-          0.35 + speedNorm * 0.85,
-          -fwd.z * backSpeed,
-          sprayIntensity,
-          isSnowSpray
-        );
-      }
-    }
-
-    if (this.particleTimer >= 0.032 / vfxScale) {
-      this.particleTimer = 0;
-
-      if (this.carPhysics.surface === 'water' && this.carPhysics.speedKmh > 12) {
-        for (const w of [rearL, rearR]) {
-          this.particles.spawnPuff(
-            w.worldPos.x,
-            CITY_CONFIG.WATER_Y + 0.15,
-            w.worldPos.z,
-            (Math.random() - 0.5) * 3,
-            2.2 + Math.random() * 1.5,
-            (Math.random() - 0.5) * 3,
-            0xbae6fd,
-            0.35,
-            1.4,
-            0.55
-          );
-        }
-      } else if (this.carPhysics.isDrifting) {
-        const smokeColor = onOffroad ? 0xc2b280 : 0xe2e8f0;
-        for (const w of [rearL, rearR]) {
-          if (!w.grounded) continue;
-          this.particles.spawnPuff(
-            w.worldPos.x,
-            w.worldPos.y - 0.18,
-            w.worldPos.z,
-            (Math.random() - 0.5) * 1.5,
-            0.8 + Math.random() * 0.8,
-            (Math.random() - 0.5) * 1.5,
-            smokeColor,
-            0.35,
-            1.45,
-            0.65
-          );
-        }
-      } else if (onOffroad && this.carPhysics.speedKmh > 30) {
-        const w = Math.random() < 0.5 ? rearL : rearR;
-        if (w.grounded) {
-          this.particles.spawnPuff(
-            w.worldPos.x,
-            w.worldPos.y - 0.2,
-            w.worldPos.z,
-            (Math.random() - 0.5) * 1.2,
-            0.6 + Math.random() * 0.6,
-            (Math.random() - 0.5) * 1.2,
-            this.carPhysics.surface === 'sand' ? 0xd9a05b : 0xa39570,
-            0.25,
-            1.1,
-            0.5
-          );
-        }
-      }
-
-      if (this.carPhysics.isBoosting) {
-        const fwd = this.carPhysics.getForward();
-        this.particles.spawnPuff(
-          this.carPhysics.position.x - fwd.x * 2.2,
-          this.carPhysics.position.y - 0.05,
-          this.carPhysics.position.z - fwd.z * 2.2,
-          -fwd.x * 6 + (Math.random() - 0.5) * 2,
-          0.3,
-          -fwd.z * 6 + (Math.random() - 0.5) * 2,
-          0x38bdf8,
-          0.22,
-          0.55,
-          0.24
-        );
-      }
-    }
-
-    if (this.carPhysics.isDrifting && this.skidTimer >= 0.03) {
-      this.skidTimer = 0;
-      for (const w of [rearL, rearR]) {
-        if (w.grounded) {
-          this.particles.addSkidMark(w.worldPos.x, w.worldPos.y - 0.32, w.worldPos.z, this.carPhysics.yaw);
-        }
-      }
-    }
   }
 }

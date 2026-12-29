@@ -157,7 +157,9 @@ export class Hud {
     muted: boolean,
     race: RaceTelemetry,
     mission?: MissionTelemetry,
-    police?: PoliceTelemetry
+    police?: PoliceTelemetry,
+    drawCalls?: number,
+    geometries?: number
   ): void {
     this.speedEl.textContent = String(Math.round(car.speedKmh));
     this.gearEl.textContent = car.gear;
@@ -218,6 +220,10 @@ export class Hud {
       this.updatePolicePanel(police);
     }
     this.fpsEl.textContent = `${fps} FPS`;
+    if (drawCalls !== undefined && geometries !== undefined) {
+      this.fpsEl.dataset.drawCalls = String(drawCalls);
+      this.fpsEl.dataset.geometries = String(geometries);
+    }
     this.camBadgeEl.textContent = `CAM: ${camMode.toUpperCase()}`;
     this.audioBadgeEl.textContent = muted ? 'AUDIO: OFF' : 'AUDIO: ON';
 

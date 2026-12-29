@@ -38,6 +38,7 @@ export interface BuildingBox {
   maxX: number;
   minZ: number;
   maxZ: number;
+  maxY: number;
 }
 
 export interface CircuitCheckpoint {
@@ -207,6 +208,7 @@ export function getBlockBuildings(bx: number, bz: number): BuildingBox[] {
     const cx = blockCenterX + ox;
     const cz = blockCenterZ + oz;
 
+    const baseY = CITY_CONFIG.GROUND_Y + 0.25;
     buildings.push({
       id: `b_${bx}_${bz}_${subIdx}`,
       x: cx,
@@ -214,7 +216,7 @@ export function getBlockBuildings(bx: number, bz: number): BuildingBox[] {
       width: w,
       depth: d,
       height,
-      baseY: CITY_CONFIG.GROUND_Y + 0.25,
+      baseY,
       style,
       accentColor,
       hasSpire: height > 95 && hSeed > 0.55,
@@ -223,6 +225,7 @@ export function getBlockBuildings(bx: number, bz: number): BuildingBox[] {
       maxX: cx + w * 0.5,
       minZ: cz - d * 0.5,
       maxZ: cz + d * 0.5,
+      maxY: baseY + height,
     });
   };
 
@@ -285,8 +288,10 @@ export const LANDMARK_COLLIDERS: BoxCollider[] = [
   { minX: 176, maxX: 204, minZ: -506, maxZ: -486, maxY: 80 },
 ];
 
-export function getNearbyBuildingColliders(x: number, z: number): BoxCollider[] {
-  const result: BoxCollider[] = [];
+const nearbyColliderBuffer: BoxCollider[] = [];
+
+export function getNearbyBuildingColliders(x: number, z: number): readonly BoxCollider[] {
+  nearbyColliderBuffer.length = 0;
 
   if (
     x >= CITY_CONFIG.MIN_X - 80 &&
@@ -300,24 +305,19 @@ export function getNearbyBuildingColliders(x: number, z: number): BoxCollider[] 
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
         const list = getBlockBuildings(bx + dx, bz + dz);
-        for (const b of list) {
-          result.push({
-            minX: b.minX,
-            maxX: b.maxX,
-            minZ: b.minZ,
-            maxZ: b.maxZ,
-            maxY: b.baseY + b.height,
-          });
+        for (let i = 0; i < list.length; i++) {
+          nearbyColliderBuffer.push(list[i]);
         }
       }
     }
   }
 
-  for (const lc of LANDMARK_COLLIDERS) {
+  for (let i = 0; i < LANDMARK_COLLIDERS.length; i++) {
+    const lc = LANDMARK_COLLIDERS[i];
     if (x > lc.minX - 20 && x < lc.maxX + 20 && z > lc.minZ - 20 && z < lc.maxZ + 20) {
-      result.push(lc);
+      nearbyColliderBuffer.push(lc);
     }
   }
 
-  return result;
+  return nearbyColliderBuffer;
 }

@@ -47,14 +47,10 @@ export class ChaseCamera {
       }
       this.desiredLook.set(car.position.x, Math.max(car.position.y + 0.35, car.isSubmerged ? car.submergedWaterY - 0.5 : -Infinity), car.position.z);
     } else if (this.mode === 'hood' && !car.isSubmerged) {
-      this.desiredPos
-        .copy(car.position)
-        .addScaledVector(fwd, 0.35)
-        .add(new THREE.Vector3(0, 1.25, 0));
-      this.desiredLook
-        .copy(car.position)
-        .addScaledVector(fwd, 28)
-        .add(new THREE.Vector3(0, 0.85, 0));
+      this.desiredPos.copy(car.position).addScaledVector(fwd, 0.35);
+      this.desiredPos.y += 1.25;
+      this.desiredLook.copy(car.position).addScaledVector(fwd, 28);
+      this.desiredLook.y += 0.85;
     } else {
       const dist = this.mode === 'far' ? 12.5 : 8.2;
       const height = this.mode === 'far' ? 5.2 : 3.35;
@@ -97,12 +93,15 @@ export class ChaseCamera {
       }
     }
 
-    // Dynamic FOV for crisp sense of speed
+    // Dynamic FOV for crisp sense of speed (only recompute projection matrix when FOV meaningfully changes)
     const speedRatio = Math.min(1, car.speedKmh / 200);
     const baseFov = this.mode === 'showcase' ? 46 : this.mode === 'hood' ? 72 : 62;
     const targetFov = baseFov + speedRatio * 18 + (car.isBoosting ? 7 : 0);
-    camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 6);
-    camera.updateProjectionMatrix();
+    const nextFov = camera.fov + (targetFov - camera.fov) * Math.min(1, dt * 6);
+    if (Math.abs(nextFov - camera.fov) > 0.01) {
+      camera.fov = nextFov;
+      camera.updateProjectionMatrix();
+    }
 
     camera.position.copy(this.currentPos);
     camera.lookAt(this.currentLook);

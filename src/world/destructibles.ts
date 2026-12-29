@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CITY_CONFIG } from './cityData';
 import { getCanyonRoadCenterZ, getRoadCenterX, sampleSurface } from './worldData';
 
@@ -184,6 +185,7 @@ export class DestructibleSystem {
   private readonly hydrantStubMesh: THREE.InstancedMesh;
 
   private readonly billboards: BonusBillboardInstance[] = [];
+  private billboardStructureMesh!: THREE.InstancedMesh;
   private readonly smashedBillboards = new Set<string>();
   private readonly validBillboardIds = new Set<string>();
 
@@ -208,7 +210,7 @@ export class DestructibleSystem {
     this.coneMesh = new THREE.InstancedMesh(coneGeo, coneMat, Math.max(1, cones.length));
     this.coneMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.coneMesh.frustumCulled = false;
-    this.coneMesh.castShadow = true;
+    this.coneMesh.castShadow = false;
 
     // Sidewalk Benches
     const benchGeo = new THREE.BoxGeometry(2.15, 0.72, 0.68);
@@ -221,7 +223,7 @@ export class DestructibleSystem {
     this.benchMesh = new THREE.InstancedMesh(benchGeo, benchMat, Math.max(1, benches.length));
     this.benchMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.benchMesh.frustumCulled = false;
-    this.benchMesh.castShadow = true;
+    this.benchMesh.castShadow = false;
 
     // Street Bollards
     const bollardGeo = new THREE.CylinderGeometry(0.14, 0.16, 1.05, 8);
@@ -236,7 +238,7 @@ export class DestructibleSystem {
     this.bollardMesh = new THREE.InstancedMesh(bollardGeo, bollardMat, Math.max(1, bollards.length));
     this.bollardMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.bollardMesh.frustumCulled = false;
-    this.bollardMesh.castShadow = true;
+    this.bollardMesh.castShadow = false;
 
     // Breakable Fire Hydrants + Ground Stub
     const hydrantGeo = new THREE.CylinderGeometry(0.21, 0.27, 0.94, 8);
@@ -249,7 +251,7 @@ export class DestructibleSystem {
     this.hydrantMesh = new THREE.InstancedMesh(hydrantGeo, hydrantMat, Math.max(1, hydrants.length));
     this.hydrantMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.hydrantMesh.frustumCulled = false;
-    this.hydrantMesh.castShadow = true;
+    this.hydrantMesh.castShadow = false;
 
     const stubGeo = new THREE.CylinderGeometry(0.18, 0.22, 0.16, 8);
     stubGeo.translate(0, 0.08, 0);
@@ -378,35 +380,43 @@ export class DestructibleSystem {
 
   private buildBillboards(): void {
     const specs = getBonusBillboardSpecs();
-    const legGeo = new THREE.CylinderGeometry(0.14, 0.16, 2.2, 6);
-    const legMat = new THREE.MeshStandardMaterial({
-      color: 0x334155,
-      roughness: 0.4,
-      metalness: 0.78,
-    });
+    const legLGeo = new THREE.CylinderGeometry(0.14, 0.16, 2.2, 6);
+    legLGeo.translate(-2.3, 1.1, 0);
+    const legRGeo = new THREE.CylinderGeometry(0.14, 0.16, 2.2, 6);
+    legRGeo.translate(2.3, 1.1, 0);
     const frameGeo = new THREE.BoxGeometry(6.6, 3.55, 0.24);
+    frameGeo.translate(0, 2.45, 0);
+    const structureGeo =
+      mergeGeometries([legLGeo, legRGeo, frameGeo], false) ?? frameGeo;
+    legLGeo.dispose();
+    legRGeo.dispose();
+    if (structureGeo !== frameGeo) frameGeo.dispose();
+
     const frameMat = new THREE.MeshStandardMaterial({
       color: 0x1e293b,
       roughness: 0.35,
       metalness: 0.65,
     });
-    const panelGeo = new THREE.PlaneGeometry(6.2, 3.15);
+    const frontGeo = new THREE.PlaneGeometry(6.2, 3.15);
+    frontGeo.translate(0, 2.45, 0.14);
+    const backGeo = new THREE.PlaneGeometry(6.2, 3.15);
+    backGeo.rotateY(Math.PI);
+    backGeo.translate(0, 2.45, -0.14);
+    const panelPairGeo = mergeGeometries([frontGeo, backGeo], false) ?? frontGeo;
+    backGeo.dispose();
+    if (panelPairGeo !== frontGeo) frontGeo.dispose();
 
-    for (const spec of specs) {
+    this.billboardStructureMesh = new THREE.InstancedMesh(structureGeo, frameMat, specs.length);
+    this.billboardStructureMesh.frustumCulled = false;
+    this.group.add(this.billboardStructureMesh);
+
+    for (let i = 0; i < specs.length; i++) {
+      const spec = specs[i];
       this.validBillboardIds.add(spec.id);
       const y = sampleSurface(spec.x, spec.z).height;
       const g = new THREE.Group();
       g.position.set(spec.x, y, spec.z);
       g.rotation.y = spec.yaw;
-
-      const legL = new THREE.Mesh(legGeo, legMat);
-      legL.position.set(-2.3, 1.1, 0);
-      const legR = new THREE.Mesh(legGeo, legMat);
-      legR.position.set(2.3, 1.1, 0);
-
-      const frame = new THREE.Mesh(frameGeo, frameMat);
-      frame.position.set(0, 2.45, 0);
-      frame.castShadow = true;
 
       const tex = createBonusBillboardTexture(spec.colorHex, spec.label);
       const panelMat = new THREE.MeshStandardMaterial({
@@ -418,17 +428,33 @@ export class DestructibleSystem {
         metalness: 0.1,
       });
 
-      const front = new THREE.Mesh(panelGeo, panelMat);
-      front.position.set(0, 2.45, 0.14);
-      const back = new THREE.Mesh(panelGeo, panelMat);
-      back.position.set(0, 2.45, -0.14);
-      back.rotation.y = Math.PI;
+      const panels = new THREE.Mesh(panelPairGeo, panelMat);
 
-      g.add(legL, legR, frame, front, back);
+      g.add(panels);
       this.group.add(g);
 
       this.billboards.push({ spec, y, mesh: g, panelMat });
     }
+    this.syncBillboardStructures();
+  }
+
+  private syncBillboardStructures(): void {
+    const d = this.dummy;
+    for (let i = 0; i < this.billboards.length; i++) {
+      const bb = this.billboards[i];
+      if (this.smashedBillboards.has(bb.spec.id)) {
+        d.position.set(0, -500, 0);
+        d.rotation.set(0, 0, 0);
+        d.scale.set(0, 0, 0);
+      } else {
+        d.position.set(bb.spec.x, bb.y, bb.spec.z);
+        d.rotation.set(0, bb.spec.yaw, 0);
+        d.scale.set(1, 1, 1);
+      }
+      d.updateMatrix();
+      this.billboardStructureMesh.setMatrixAt(i, d.matrix);
+    }
+    this.billboardStructureMesh.instanceMatrix.needsUpdate = true;
   }
 
   getBillboardProgress(): BillboardProgress {
@@ -652,6 +678,7 @@ export class DestructibleSystem {
       if (Math.abs(localX) < 4.5 && Math.abs(localZ) < 2.4) {
         this.smashedBillboards.add(bb.spec.id);
         bb.mesh.visible = false;
+        this.syncBillboardStructures();
         this.saveBillboardProgress();
 
         billboardSmashes.push({
@@ -699,6 +726,7 @@ export class DestructibleSystem {
     for (const bb of this.billboards) {
       bb.mesh.visible = !this.smashedBillboards.has(bb.spec.id);
     }
+    this.syncBillboardStructures();
   }
 
   private loadBillboardProgress(): void {

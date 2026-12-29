@@ -1,6 +1,84 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CarPhysics } from './carPhysics';
 import { createCarTextures } from './carTextures';
+
+function mergeStaticMeshesInGroup(group: THREE.Group, exclude: ReadonlySet<THREE.Object3D>): void {
+  group.updateMatrixWorld(true);
+  const buckets = new Map<
+    string,
+    {
+      material: THREE.Material;
+      castShadow: boolean;
+      receiveShadow: boolean;
+      meshes: THREE.Mesh[];
+    }
+  >();
+
+  for (const child of group.children) {
+    if (!(child instanceof THREE.Mesh)) continue;
+    if (exclude.has(child)) continue;
+    if (child.children.length > 0) continue;
+    if (Array.isArray(child.material)) continue;
+
+    const key = child.material.uuid;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = {
+        material: child.material,
+        castShadow: child.castShadow,
+        receiveShadow: child.receiveShadow,
+        meshes: [],
+      };
+      buckets.set(key, bucket);
+    } else {
+      bucket.castShadow = bucket.castShadow || child.castShadow;
+      bucket.receiveShadow = bucket.receiveShadow || child.receiveShadow;
+    }
+    bucket.meshes.push(child);
+  }
+
+  for (const bucket of buckets.values()) {
+    if (bucket.meshes.length < 2) continue;
+
+    const prepared: THREE.BufferGeometry[] = [];
+    let allHaveUv = true;
+    for (const m of bucket.meshes) {
+      m.updateMatrix();
+      const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+      g.applyMatrix4(m.matrix);
+      if (!g.getAttribute('normal')) {
+        g.computeVertexNormals();
+      }
+      if (!g.getAttribute('uv')) {
+        allHaveUv = false;
+      }
+      prepared.push(g);
+    }
+
+    for (const g of prepared) {
+      for (const name of Object.keys(g.attributes)) {
+        if (name !== 'position' && name !== 'normal' && !(allHaveUv && name === 'uv')) {
+          g.deleteAttribute(name);
+        }
+      }
+    }
+
+    const merged = mergeGeometries(prepared, false);
+    for (const g of prepared) g.dispose();
+    if (!merged) continue;
+
+    for (const m of bucket.meshes) {
+      group.remove(m);
+      m.geometry.dispose();
+    }
+
+    const combined = new THREE.Mesh(merged, bucket.material);
+    combined.castShadow = bucket.castShadow;
+    combined.receiveShadow = bucket.receiveShadow;
+    group.add(combined);
+  }
+}
 
 interface PaintLivery {
   name: string;
@@ -856,6 +934,31 @@ export class CarMesh {
       this.wheelPivots.push(pivot);
       this.wheelSpinGroups.push(spinGroup);
     }
+
+    // Batch static car sub-meshes per material to dramatically cut draw calls while preserving every animated sub-part
+    const animatedExclusions = new Set<THREE.Object3D>([
+      this.hoodVentMesh,
+      ...this.suspensionArms,
+      ...this.coilSprings,
+      ...this.boostFlames,
+      ...this.boostInnerFlames,
+    ]);
+    mergeStaticMeshesInGroup(this.bodyGroup, animatedExclusions);
+    mergeStaticMeshesInGroup(this.wingAssembly, animatedExclusions);
+    mergeStaticMeshesInGroup(this.activeWingBladeGroup, animatedExclusions);
+    mergeStaticMeshesInGroup(this.frontSplitterGroup, animatedExclusions);
+    mergeStaticMeshesInGroup(this.steeringWheelGroup, animatedExclusions);
+    for (const spinGroup of this.wheelSpinGroups) {
+      mergeStaticMeshesInGroup(spinGroup, animatedExclusions);
+    }
+  }
+
+  getActiveWingPitch(): number {
+    return this.activeWingPitch;
+  }
+
+  getBrakeHeat(): number {
+    return this.brakeHeat;
   }
 
   cyclePaint(): string {
@@ -880,9 +983,16 @@ export class CarMesh {
     return light;
   }
 
-  sync(physics: CarPhysics, nightFactor: number, time: number, rainLightFactor = 0): void {
+  sync(
+    physics: CarPhysics,
+    nightFactor: number,
+    time: number,
+    rainLightFactor = 0,
+    dt = 1 / 60
+  ): void {
     this.group.position.copy(physics.position);
     this.group.quaternion.copy(physics.quaternion);
+    const safeDt = Math.max(0, dt);
 
     // 1. Articulated Wheels + Live Double-Wishbone Suspension & Coilover Compression
     for (let i = 0; i < 4; i++) {
@@ -902,19 +1012,21 @@ export class CarMesh {
     // 2. Animated Cockpit Steering Wheel
     this.steeringWheelGroup.rotation.z = physics.steerAngle * 2.4;
 
-    // 3. Active Aero GT3 Wing (air brake under braking, low drag on boost)
+    // 3. Active Aero GT3 Wing (frame-rate independent air brake under braking, low drag on boost)
     const targetWingPitch =
       physics.isBraking && physics.speedKmh > 45
         ? 0.46
         : physics.isBoosting
           ? 0.03
           : 0.14;
-    this.activeWingPitch += (targetWingPitch - this.activeWingPitch) * 0.16;
+    const wingLerp = safeDt > 0 ? 1 - Math.exp(-10.5 * safeDt) : 0;
+    this.activeWingPitch += (targetWingPitch - this.activeWingPitch) * wingLerp;
     this.activeWingBladeGroup.rotation.x = this.activeWingPitch;
 
-    // 4. Brake Rotor Thermal Glow
+    // 4. Brake Rotor Thermal Glow (frame-rate independent heating/cooling)
     const heating = physics.isBraking && physics.speedKmh > 40;
-    this.brakeHeat = Math.max(0, Math.min(1, this.brakeHeat + (heating ? 0.045 : -0.015)));
+    const heatDelta = (heating ? 2.7 : -0.9) * safeDt;
+    this.brakeHeat = Math.max(0, Math.min(1, this.brakeHeat + heatDelta));
     this.rotorGlowMat.emissiveIntensity = this.brakeHeat * 2.4;
 
     // 5. Brake, Reverse & F1 Center Rain/Brake Strobe

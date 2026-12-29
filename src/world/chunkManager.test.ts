@@ -1,0 +1,184 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as THREE from 'three';
+import { ChunkManager } from './chunkManager';
+import { getNearbyBuildingColliders } from './cityData';
+
+function createMockCanvas() {
+  const ctx = {
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    font: '',
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
+    shadowColor: '',
+    shadowBlur: 0,
+    fillRect() {},
+    strokeRect() {},
+    clearRect() {},
+    beginPath() {},
+    closePath() {},
+    moveTo() {},
+    lineTo() {},
+    arc() {},
+    fill() {},
+    stroke() {},
+    fillText() {},
+    strokeText() {},
+    save() {},
+    restore() {},
+    translate() {},
+    rotate() {},
+    scale() {},
+    createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => ({ addColorStop() {} }),
+  };
+  return {
+    width: 256,
+    height: 256,
+    getContext: () => ctx,
+  };
+}
+
+describe('ChunkManager GPU Disposal & Batched City Signals (#40, #41)', () => {
+  beforeEach(() => {
+    (globalThis as { document?: unknown }).document = {
+      createElement: () => createMockCanvas(),
+    };
+  });
+
+  afterEach(() => {
+    delete (globalThis as { document?: unknown }).document;
+  });
+  it('disposes chunk-unique geometries and chunk-owned InstancedMeshes without ever disposing sharedGeometries', () => {
+    const cm = new ChunkManager();
+    cm.setViewRadius(2);
+
+    // Spy on every registered shared BufferGeometry (including trafficLensGeo)
+    expect(cm.sharedGeometries.size).toBeGreaterThanOrEqual(20);
+    const sharedDisposeSpies = Array.from(cm.sharedGeometries).map((geo) =>
+      vi.spyOn(geo, 'dispose')
+    );
+
+    // Load city chunks (global cityBatch InstancedMeshes + chunk-unique terrain geometries)
+    cm.initAround(0, 160);
+    expect(cm.getLoadedChunkCount()).toBeGreaterThan(0);
+
+    // Collect global city batch InstancedMeshes & chunk-unique geometries currently mounted
+    const cityBatchSpies: Array<ReturnType<typeof vi.spyOn>> = [];
+    cm.group.children[0].traverse((obj) => {
+      if (obj instanceof THREE.InstancedMesh) {
+        cityBatchSpies.push(vi.spyOn(obj, 'dispose'));
+      }
+    });
+
+    const trackedUniqueGeoSpies: Array<ReturnType<typeof vi.spyOn>> = [];
+    const seenGeos = new Set<THREE.BufferGeometry>();
+
+    for (let i = 1; i < cm.group.children.length; i++) {
+      const chunkGroup = cm.group.children[i];
+      chunkGroup.traverse((obj) => {
+        if (
+          obj instanceof THREE.Mesh &&
+          !cm.sharedGeometries.has(obj.geometry) &&
+          !seenGeos.has(obj.geometry)
+        ) {
+          seenGeos.add(obj.geometry);
+          trackedUniqueGeoSpies.push(vi.spyOn(obj.geometry, 'dispose'));
+        }
+      });
+    }
+
+    expect(trackedUniqueGeoSpies.length).toBeGreaterThan(0);
+    expect(cityBatchSpies.length).toBeGreaterThan(0);
+
+    // Fast-travel far north to Alpine wilderness so all city chunks unload cleanly
+    cm.update(0, -1100, 1.0, 0.2);
+
+    // Every previously loaded city chunk terrain geometry & global city batch InstancedMesh must be disposed
+    for (const spy of trackedUniqueGeoSpies) {
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
+    for (const spy of cityBatchSpies) {
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
+
+    // Now load wilderness chunks (trees, rocks, cacti/posts, ramps/gates) and fast-travel back to city
+    cm.initAround(-640, -160); // Red-Rock Canyon wilderness
+    const wildInstancedSpies: Array<ReturnType<typeof vi.spyOn>> = [];
+    const wildUniqueGeoSpies: Array<ReturnType<typeof vi.spyOn>> = [];
+    const seenWildGeos = new Set<THREE.BufferGeometry>();
+
+    for (let i = 1; i < cm.group.children.length; i++) {
+      cm.group.children[i].traverse((obj) => {
+        if (obj instanceof THREE.InstancedMesh) {
+          wildInstancedSpies.push(vi.spyOn(obj, 'dispose'));
+        }
+        if (
+          obj instanceof THREE.Mesh &&
+          !cm.sharedGeometries.has(obj.geometry) &&
+          !seenWildGeos.has(obj.geometry)
+        ) {
+          seenWildGeos.add(obj.geometry);
+          wildUniqueGeoSpies.push(vi.spyOn(obj.geometry, 'dispose'));
+        }
+      });
+    }
+
+    expect(wildUniqueGeoSpies.length).toBeGreaterThan(0);
+    expect(wildInstancedSpies.length).toBeGreaterThan(0);
+
+    // Fast-travel back to downtown city (unloads all canyon wilderness chunks)
+    cm.initAround(0, 18);
+
+    for (const spy of wildUniqueGeoSpies) {
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
+    for (const spy of wildInstancedSpies) {
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
+
+    // Shrink view radius to trigger setViewRadius disposal path too
+    cm.setViewRadius(1, 0, 18);
+
+    // CRITICAL: No shared geometry (including trafficLensGeo) may EVER be disposed
+    for (const spy of sharedDisposeSpies) {
+      expect(spy).not.toHaveBeenCalled();
+    }
+  });
+
+  it('batches city traffic signals and city structures into compact global InstancedMeshes with live parity color cycling', () => {
+    const cm = new ChunkManager();
+    cm.setViewRadius(4);
+    cm.initAround(0, 18);
+    // Stream remaining chunks of the 9x9 grid
+    for (let i = 0; i < 20; i++) {
+      cm.update(0, 18, i * 0.1, 0.2);
+    }
+
+    let meshCount = 0;
+    cm.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        meshCount++;
+      }
+    });
+
+    // Across the entire 9x9 Neo Metro Downtown grid (81 chunks), total meshes should stay compact (< 150 vs > 1,300 before)
+    expect(meshCount).toBeLessThan(150);
+
+    // Advancing signal time from green phase (t=1) to red phase (t=10) updates batched lens colors without throwing
+    expect(() => {
+      cm.update(0, 18, 1.0, 0.2);
+      cm.update(0, 18, 7.0, 0.2);
+      cm.update(0, 18, 10.0, 0.8);
+    }).not.toThrow();
+  });
+
+  it('reuses the nearby building collider buffer across calls without per-frame array allocations', () => {
+    const a = getNearbyBuildingColliders(0, 18);
+    const b = getNearbyBuildingColliders(80, -80);
+    expect(a).toBe(b);
+    expect(a.length).toBeGreaterThan(0);
+    expect(typeof a[0].maxY).toBe('number');
+  });
+});
