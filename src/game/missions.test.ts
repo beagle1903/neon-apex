@@ -8,7 +8,7 @@ import {
   evaluateMissionMedal,
 } from './missions';
 import { CITY_CIRCUIT_CHECKPOINTS } from '../world/cityData';
-import { sampleSurface } from '../world/worldData';
+import { getCanyonRoadCenterZ, getRoadCenterX, sampleSurface } from '../world/worldData';
 
 function createMemoryStorage(): Storage {
   const map = new Map<string, string>();
@@ -245,6 +245,39 @@ describe('MissionSystem', () => {
     expect(cityRoute[cityRoute.length - 1]).toEqual({ x: 400, z: -400 });
     // First waypoint should stay aligned on an avenue before turning
     expect(cityRoute[0].x === 80 || cityRoute[0].z === 0).toBe(true);
+
+    // 1b. Near-destination turn (< 95m on a different avenue) must preserve the 90-degree avenue corner instead of cutting through blocks
+    const nearTurnRoute = computeMissionRoute(320, -360, 400, -400);
+    expect(nearTurnRoute.length).toBeGreaterThanOrEqual(2);
+    expect(nearTurnRoute[0]).toEqual({ x: 320, z: -400 });
+    expect(nearTurnRoute[nearTurnRoute.length - 1]).toEqual({ x: 400, z: -400 });
+
+    // 1c. Wilderness Alpine Summit Run & Canyon Dash routes must follow curved highway centerlines
+    const alpineMission = MISSION_CATALOG.find((m) => m.id === 'alpine-summit-run')!;
+    const alpineRoute = computeMissionRoute(
+      alpineMission.startX,
+      alpineMission.startZ,
+      alpineMission.endX,
+      alpineMission.endZ
+    );
+    expect(alpineRoute.length).toBeGreaterThanOrEqual(8);
+    for (const pt of alpineRoute) {
+      expect(Math.abs(pt.x - getRoadCenterX(pt.z))).toBeLessThan(1.0);
+    }
+
+    const canyonMission = MISSION_CATALOG.find((m) => m.id === 'canyon-dash')!;
+    const canyonRoute = computeMissionRoute(
+      canyonMission.startX,
+      canyonMission.startZ,
+      canyonMission.endX,
+      canyonMission.endZ
+    );
+    expect(canyonRoute.length).toBeGreaterThanOrEqual(8);
+    for (const pt of canyonRoute) {
+      if (pt.x < -480) {
+        expect(Math.abs(pt.z - getCanyonRoadCenterZ(pt.x))).toBeLessThan(1.0);
+      }
+    }
 
     // 2. Cross-biome Canyon -> City -> Bridge -> Alps route should pass through Canyon gateway & Golden Bay Bridge
     const crossRoute = computeMissionRoute(-720, -100, 0, -980);

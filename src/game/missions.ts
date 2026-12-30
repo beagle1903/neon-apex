@@ -124,8 +124,9 @@ function crossesCentralParkX(z: number, x0: number, x1: number): boolean {
 }
 
 /**
- * Computes a street-grid-aware sequence of GPS route waypoints from `(playerX, playerZ)`
- * to `(endX, endZ)` so downtown skyscrapers never turn 90-degree avenue turns into guesswork.
+ * Computes a street-grid-aware and highway-curve-aware sequence of GPS route waypoints
+ * from `(playerX, playerZ)` to `(endX, endZ)` so downtown skyscrapers never cut corners
+ * through buildings and wilderness highways follow road switchbacks cleanly.
  * Writes into `out` in-place to stay zero-allocation in hot frames.
  */
 export function computeMissionRoute(
@@ -140,7 +141,7 @@ export function computeMissionRoute(
   const pushUnique = (x: number, z: number) => {
     const prevX = out.length > 0 ? out[out.length - 1].x : playerX;
     const prevZ = out.length > 0 ? out[out.length - 1].z : playerZ;
-    if (Math.hypot(x - prevX, z - prevZ) < 18) return;
+    if (Math.hypot(x - prevX, z - prevZ) < 16) return;
     out.push({ x, z });
   };
 
@@ -156,9 +157,44 @@ export function computeMissionRoute(
   const endInCanyon = endX < CITY_CONFIG.MIN_X - 24;
   const playerInCanyon = playerX < CITY_CONFIG.MIN_X - 24;
 
-  // Helper to append a clean 90-degree city-grid L-route between two city points
+  // Sample intermediate waypoints along curved Alpine/South N-S highway centerline
+  const appendNsHighwayCurve = (startZ: number, targetZ: number) => {
+    const dz = targetZ - startZ;
+    const total = Math.abs(dz);
+    if (total <= 50) return;
+    const dir = dz >= 0 ? 1 : -1;
+    const step = 60;
+    for (let dist = step; dist < total - 24; dist += step) {
+      const z = startZ + dir * dist;
+      pushUnique(getRoadCenterX(z), z);
+    }
+  };
+
+  // Sample intermediate waypoints along curved Red-Rock Canyon E-W highway centerline
+  const appendCanyonHighwayCurve = (startX: number, targetX: number) => {
+    const dx = targetX - startX;
+    const total = Math.abs(dx);
+    if (total <= 50) return;
+    const dir = dx >= 0 ? 1 : -1;
+    const step = 60;
+    for (let dist = step; dist < total - 24; dist += step) {
+      const x = startX + dir * dist;
+      pushUnique(x, getCanyonRoadCenterZ(x));
+    }
+  };
+
+  // Append a clean 90-degree city-grid L-route between two city points, preserving avenue corners
+  // unless already aligned on the same unobstructed avenue corridor
   const appendCityGridRoute = (fromX: number, fromZ: number, toX: number, toZ: number) => {
-    if (Math.hypot(toX - fromX, toZ - fromZ) <= 95) {
+    const dxAbs = Math.abs(toX - fromX);
+    const dzAbs = Math.abs(toZ - fromZ);
+    const corridorTol = CITY_CONFIG.ROAD_WIDTH * 0.5 + 4;
+    const sameNorthSouthAvenue =
+      dxAbs <= corridorTol && !crossesCentralParkZ((fromX + toX) * 0.5, fromZ, toZ);
+    const sameEastWestAvenue =
+      dzAbs <= corridorTol && !crossesCentralParkX((fromZ + toZ) * 0.5, fromX, toX);
+
+    if (sameNorthSouthAvenue || sameEastWestAvenue || Math.hypot(dxAbs, dzAbs) <= 28) {
       pushUnique(toX, toZ);
       return;
     }
@@ -175,7 +211,7 @@ export function computeMissionRoute(
         cornerX = toX >= fromX ? 80 : -80;
         pushUnique(cornerX, snapZ);
       }
-      if (Math.abs(goalZ - fromZ) > 22) {
+      if (Math.abs(goalZ - fromZ) > 12) {
         pushUnique(cornerX, goalZ);
       }
     } else {
@@ -184,19 +220,26 @@ export function computeMissionRoute(
         cornerZ = toZ <= fromZ ? 80 : 240;
         pushUnique(snapX, cornerZ);
       }
-      if (Math.abs(goalX - fromX) > 22) {
+      if (Math.abs(goalX - fromX) > 12) {
         pushUnique(goalX, cornerZ);
       }
     }
     pushUnique(toX, toZ);
   };
 
-  if (playerInCanyon && !endInCanyon) {
-    // Route east out of Red-Rock Canyon into Neo Metro's z=-160 avenue
+  if (playerInCanyon && endInCanyon) {
+    // Both player & destination are along the winding Red-Rock Canyon highway
+    appendCanyonHighwayCurve(playerX, endX);
+  } else if (playerInCanyon && !endInCanyon) {
+    // Route east along the Red-Rock Canyon curve into Neo Metro's z=-160 avenue
+    appendCanyonHighwayCurve(playerX, CITY_CONFIG.MIN_X);
     pushUnique(CITY_CONFIG.MIN_X, -160);
     if (endNorthOfBay) {
       appendCityGridRoute(CITY_CONFIG.MIN_X, -160, 0, CITY_CONFIG.MIN_Z);
       pushUnique(0, CITY_CONFIG.BRIDGE_END_Z);
+      if (endZ < CITY_CONFIG.BRIDGE_END_Z) {
+        appendNsHighwayCurve(CITY_CONFIG.BRIDGE_END_Z, endZ);
+      }
     } else {
       appendCityGridRoute(CITY_CONFIG.MIN_X, -160, endX, endZ);
     }
@@ -204,14 +247,27 @@ export function computeMissionRoute(
     if (endNorthOfBay) {
       appendCityGridRoute(playerX, playerZ, 0, CITY_CONFIG.MIN_Z);
       pushUnique(0, CITY_CONFIG.BRIDGE_END_Z);
+      if (endZ < CITY_CONFIG.BRIDGE_END_Z) {
+        appendNsHighwayCurve(CITY_CONFIG.BRIDGE_END_Z, endZ);
+      }
     } else if (endInCanyon) {
       appendCityGridRoute(playerX, playerZ, CITY_CONFIG.MIN_X, -160);
+      appendCanyonHighwayCurve(CITY_CONFIG.MIN_X, endX);
     } else {
       appendCityGridRoute(playerX, playerZ, endX, endZ);
     }
   } else if (playerZ > CITY_CONFIG.BRIDGE_END_Z && endNorthOfBay && Math.abs(playerX) < 40) {
-    // On Golden Bay Bridge heading north toward Alpine highway
+    // On Golden Bay Bridge heading north onto the curved Alpine highway
     pushUnique(0, CITY_CONFIG.BRIDGE_END_Z);
+    if (endZ < CITY_CONFIG.BRIDGE_END_Z) {
+      appendNsHighwayCurve(CITY_CONFIG.BRIDGE_END_Z, endZ);
+    }
+  } else if (playerZ <= CITY_CONFIG.BRIDGE_END_Z + 12 && endZ <= CITY_CONFIG.BRIDGE_END_Z + 12) {
+    // Both player & destination are on the winding Alpine Mountain Highway
+    appendNsHighwayCurve(playerZ, endZ);
+  } else if (playerZ >= CITY_CONFIG.MAX_Z - 12 && endZ >= CITY_CONFIG.MAX_Z - 12) {
+    // Both player & destination are on the Southern Coastal Highway
+    appendNsHighwayCurve(playerZ, endZ);
   }
 
   // Always conclude at the exact destination point

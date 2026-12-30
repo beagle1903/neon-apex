@@ -70,6 +70,7 @@ interface TrafficCar {
   braking: boolean;
   hornCooldown: number;
   nearMissCooldown: number;
+  nearMissArmed: boolean;
 }
 
 interface Sailboat {
@@ -341,6 +342,7 @@ export class AmbientLifeSystem {
       braking: false,
       hornCooldown: 0,
       nearMissCooldown: 0,
+      nearMissArmed: false,
     };
 
     this.syncVehiclePose(car);
@@ -895,6 +897,7 @@ export class AmbientLifeSystem {
       let collidedThisCar = false;
       if (cdy < 2.6 && cdist2 < minDist * minDist && cdist2 > 0.001) {
         collidedThisCar = true;
+        car.nearMissArmed = false;
         car.nearMissCooldown = 4.5;
         const dist = Math.sqrt(cdist2);
         const nx = cdx / dist;
@@ -912,21 +915,43 @@ export class AmbientLifeSystem {
         }
       }
 
-      // 6b. High-speed Near-Miss reward detection (>110 km/h close pass without impact)
+      // 6b. High-speed Near-Miss reward detection (>110 km/h close pass confirmed on separation without collision)
       const nearMissRadius = car.kind === 'bus' ? 6.5 : 5.4;
-      if (
-        !collidedThisCar &&
-        cdy < 2.8 &&
-        playerSpeed > nearMissMinSpeed &&
-        cdist2 >= minDist * minDist &&
-        cdist2 < nearMissRadius * nearMissRadius &&
-        car.nearMissCooldown <= 0 &&
-        this.globalNearMissCooldown <= 0
-      ) {
-        nearMissCount += 1;
-        // Longer per-vehicle cooldown when passing stopped traffic to prevent farming
-        car.nearMissCooldown = car.currentSpeed < 2.0 ? 6.0 : 4.0;
-        this.globalNearMissCooldown = 0.65;
+      if (!collidedThisCar) {
+        const inPassAnnulus =
+          cdy < 2.8 &&
+          playerSpeed > nearMissMinSpeed &&
+          cdist2 >= minDist * minDist &&
+          cdist2 < nearMissRadius * nearMissRadius;
+
+        if (inPassAnnulus && car.nearMissCooldown <= 0) {
+          car.nearMissArmed = true;
+        }
+
+        if (car.nearMissArmed) {
+          const maxHoldR = nearMissRadius + 6.0;
+          if (
+            cdy >= 3.2 ||
+            playerSpeed <= nearMissMinSpeed * 0.75 ||
+            cdist2 > maxHoldR * maxHoldR
+          ) {
+            car.nearMissArmed = false;
+          } else {
+            const carVx = -Math.sin(car.yaw) * car.currentSpeed;
+            const carVz = -Math.cos(car.yaw) * car.currentSpeed;
+            const relVx = playerVel.x - carVx;
+            const relVz = playerVel.z - carVz;
+            // radialDot >= 0 means player has reached closest approach / is separating cleanly
+            const radialDot = cdx * relVx + cdz * relVz;
+            if (radialDot >= 0 && this.globalNearMissCooldown <= 0) {
+              nearMissCount += 1;
+              car.nearMissArmed = false;
+              // Longer per-vehicle cooldown when passing stopped traffic to prevent farming
+              car.nearMissCooldown = car.currentSpeed < 2.0 ? 6.0 : 4.0;
+              this.globalNearMissCooldown = 0.65;
+            }
+          }
+        }
       }
 
       this.writeTrafficTransform(i, car);
