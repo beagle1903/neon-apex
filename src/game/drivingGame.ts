@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Input } from '../engine/input';
+import { getCanyonRoadCenterZ, getCanyonRoadYaw, getRoadCenterX, getRoadYaw } from '../world/worldData';
 import { ChunkManager } from '../world/chunkManager';
 import { SkySystem } from '../world/sky';
 import { WeatherSystem } from '../world/weather';
@@ -65,6 +66,10 @@ export class DrivingGame {
   private lastFrameDt = 0;
   private wreckResetTimer = 0;
   private submergedResetTimer = 0;
+  private lastGearNum = 1;
+  private wasBoosting = false;
+  private boostSfxCooldown = 0;
+  private lastMissionCountdownSec = 11;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -272,7 +277,12 @@ export class DrivingGame {
 
     this.lastFrameDt = dt;
     this.elapsed += dt;
-    this.circuitRace.update(dt);
+    if (this.boostSfxCooldown > 0) {
+      this.boostSfxCooldown = Math.max(0, this.boostSfxCooldown - dt);
+    }
+    if (this.missions.getState() !== 'active') {
+      this.circuitRace.update(dt);
+    }
 
     // Fast-travel to iconic locations (1-4)
     let teleportedThisFrame = false;
@@ -283,15 +293,25 @@ export class DrivingGame {
       teleportedThisFrame = true;
     } else if (this.input.wasPressed('Digit2')) {
       this.missions.cancelMission();
-      this.teleportAndLoad(0, -492, 0, 'GOLDEN BAY SUSPENSION BRIDGE');
+      this.teleportAndLoad(0, -504, 0, 'GOLDEN BAY SUSPENSION BRIDGE');
       teleportedThisFrame = true;
     } else if (this.input.wasPressed('Digit3')) {
       this.missions.cancelMission();
-      this.teleportAndLoad(0, -965, 0, 'ALPINE MOUNTAIN HIGHWAY');
+      this.teleportAndLoad(
+        getRoadCenterX(-965),
+        -965,
+        -getRoadYaw(-965),
+        'ALPINE MOUNTAIN HIGHWAY'
+      );
       teleportedThisFrame = true;
     } else if (this.input.wasPressed('Digit4')) {
       this.missions.cancelMission();
-      this.teleportAndLoad(-560, -160, Math.PI / 2, 'RED-ROCK CANYON');
+      this.teleportAndLoad(
+        -560,
+        getCanyonRoadCenterZ(-560),
+        getCanyonRoadYaw(-560, -1),
+        'RED-ROCK CANYON'
+      );
       teleportedThisFrame = true;
     }
 
@@ -439,7 +459,7 @@ export class DrivingGame {
       }
     }
 
-    // Update ambient traffic (signals, horns, city + highway bump collisions), destructibles, pedestrians & sky life
+    // Update ambient traffic (signals, horns, near-miss rewards, city + highway bump collisions), destructibles, pedestrians & sky life
     const trafficResult = this.ambientLife.update(
       dt,
       this.elapsed,
@@ -449,6 +469,22 @@ export class DrivingGame {
     const trafficImpact = trafficResult.bumpImpact;
     if (trafficResult.hornTriggered) {
       this.audio.playCarHorn(trafficResult.hornIsHeavy, trafficResult.hornIntensity);
+    }
+    if (
+      trafficResult.nearMissCount > 0 &&
+      trafficImpact === 0 &&
+      !this.carPhysics.isWrecked &&
+      !this.carPhysics.isSubmerged
+    ) {
+      const nearMissPoints = trafficResult.nearMissCount * 100;
+      this.carPhysics.totalScore += nearMissPoints;
+      this.carPhysics.boost = Math.min(100, this.carPhysics.boost + 10 * trafficResult.nearMissCount);
+      this.audio.playNearMiss();
+      this.hud.showToast(
+        trafficResult.nearMissCount > 1
+          ? `DOUBLE NEAR MISS  +${nearMissPoints}`
+          : `NEAR MISS  +${nearMissPoints}`
+      );
     }
     if (trafficImpact > 0.14) {
       const heatUp = this.police.reportTrafficCrash(
@@ -629,6 +665,7 @@ export class DrivingGame {
     // Update Point-to-Point Missions & Delivery Beacons
     const missionEvents = this.missions.update(dt, this.elapsed, this.carPhysics.position);
     if (missionEvents.started) {
+      this.lastMissionCountdownSec = 11;
       this.audio.playMissionStart();
       this.hud.showToast(
         missionEvents.started.fragile
@@ -636,9 +673,27 @@ export class DrivingGame {
           : `MISSION STARTED: ${missionEvents.started.name.toUpperCase()}`
       );
     } else if (missionEvents.completed) {
+      this.lastMissionCountdownSec = 11;
       this.handleMissionCompleted(missionEvents.completed);
     } else if (missionEvents.failed) {
+      this.lastMissionCountdownSec = 11;
       this.handleMissionFailed(missionEvents.failed);
+    }
+
+    const missionActive = this.missions.getState() === 'active';
+    if (missionActive) {
+      const remaining = this.missions.getRemainingSec();
+      if (remaining > 0 && remaining <= 10) {
+        const secBucket = Math.ceil(remaining);
+        if (secBucket >= 1 && secBucket <= 10 && secBucket < this.lastMissionCountdownSec) {
+          this.lastMissionCountdownSec = secBucket;
+          this.audio.playCountdownTick(secBucket);
+        }
+      } else {
+        this.lastMissionCountdownSec = 11;
+      }
+    } else {
+      this.lastMissionCountdownSec = 11;
     }
 
     if (events.airTimeScored > 0) {
@@ -648,16 +703,18 @@ export class DrivingGame {
       this.hud.showToast(`DRIFT BANKED  +${events.driftScoreBanked}`);
     }
 
-    // Check City Circuit Checkpoint progression
-    const cpEvent = this.circuitRace.checkCheckpoint(
-      this.carPhysics.position.x,
-      this.carPhysics.position.z
-    );
-    if (cpEvent) {
-      this.audio.playGateChime();
-      this.carPhysics.boost = Math.min(100, this.carPhysics.boost + cpEvent.boostGain);
-      this.carPhysics.totalScore += cpEvent.scoreGain;
-      this.hud.showToast(cpEvent.toast);
+    // Check City Circuit Checkpoint progression (paused while a Mission is active)
+    if (!missionActive) {
+      const cpEvent = this.circuitRace.checkCheckpoint(
+        this.carPhysics.position.x,
+        this.carPhysics.position.z
+      );
+      if (cpEvent) {
+        this.audio.playGateChime();
+        this.carPhysics.boost = Math.min(100, this.carPhysics.boost + cpEvent.boostGain);
+        this.carPhysics.totalScore += cpEvent.scoreGain;
+        this.hud.showToast(cpEvent.toast);
+      }
     }
 
     // Check wilderness highway boost gate
@@ -714,12 +771,30 @@ export class DrivingGame {
       this.circuitRace.nextCheckpointIndex,
       this.sky.nightFactor,
       activeWeather.wetness,
-      activeWeather.snowFactor
+      activeWeather.snowFactor,
+      !missionActive
     );
     this.sky.update(dt, this.carPhysics.position, activeWeather);
     const lowVisLightFactor = Math.max(activeWeather.precipIntensity, activeWeather.fogFactor * 0.6);
     this.carMesh.sync(this.carPhysics, this.sky.nightFactor, this.elapsed, lowVisLightFactor, dt);
     this.particles.update(dt);
+
+    // Gear-upshift & Nitrous Turbo activation audio transients
+    const parsedGear = Number.parseInt(this.carPhysics.gear, 10);
+    if (!this.carPhysics.isSubmerged && Number.isFinite(parsedGear)) {
+      if (parsedGear > this.lastGearNum) {
+        this.audio.playGearShift(parsedGear);
+      }
+      this.lastGearNum = parsedGear;
+    } else if (this.carPhysics.gear === 'R' || this.carPhysics.gear === 'N') {
+      this.lastGearNum = 1;
+    }
+
+    if (this.carPhysics.isBoosting && !this.wasBoosting && this.boostSfxCooldown <= 0) {
+      this.audio.playBoostEngage();
+      this.boostSfxCooldown = 0.45;
+    }
+    this.wasBoosting = this.carPhysics.isBoosting;
     const policeTelemetry = this.police.getTelemetry();
     const rainAudioIntensity =
       activeWeather.state === 'snow'
@@ -805,6 +880,9 @@ export class DrivingGame {
   private launchMissionFromMenu(mission: MissionDefinition): void {
     this.wreckResetTimer = 0;
     this.submergedResetTimer = 0;
+    this.lastGearNum = 1;
+    this.wasBoosting = false;
+    this.lastMissionCountdownSec = 11;
     this.police.clearPursuit();
     this.carPhysics.teleportTo(mission.startX, mission.startZ, mission.startYaw);
     this.chunks.initAround(mission.startX, mission.startZ);
@@ -872,6 +950,8 @@ export class DrivingGame {
   private teleportAndLoad(x: number, z: number, yaw: number, label: string): void {
     this.wreckResetTimer = 0;
     this.submergedResetTimer = 0;
+    this.lastGearNum = 1;
+    this.wasBoosting = false;
     this.police.clearPursuit();
     this.carPhysics.teleportTo(x, z, yaw);
     this.chunks.initAround(x, z);

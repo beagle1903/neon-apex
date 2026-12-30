@@ -214,4 +214,29 @@ describe('ChunkManager GPU Disposal & Batched City Signals (#40, #41)', () => {
     expect(skyLife.getDroneConeState().visible).toBe(true);
     expect(skyLife.getDroneConeState().opacity).toBeGreaterThan(0.2);
   });
+
+  it('registers sidewalk concrete tree planters as solid prop colliders clear of city lanes (#46)', () => {
+    const cm = new ChunkManager();
+    cm.setViewRadius(1);
+    cm.initAround(40, -40); // Downtown city block (0, -1)
+
+    const nearby = cm.getNearbyPropColliders(40, -40);
+    const planters = nearby.filter(
+      (p) =>
+        p.kind === 'tree' &&
+        p.radius >= 1.0 &&
+        p.x >= 0 &&
+        p.x <= 80 &&
+        p.z >= -80 &&
+        p.z <= 0
+    );
+    // Each city block spawns 4 sidewalk planters around its perimeter
+    expect(planters.length).toBeGreaterThanOrEqual(4);
+    for (const p of planters) {
+      // Planters sit on sidewalks (~13.5m from avenue centerline), clear of 11m road half-width
+      const distX = Math.min(Math.abs(p.x - 0), Math.abs(p.x - 80));
+      const distZ = Math.min(Math.abs(p.z - 0), Math.abs(p.z + 80));
+      expect(Math.min(distX, distZ)).toBeGreaterThan(12);
+    }
+  });
 });

@@ -114,9 +114,13 @@ export class Minimap {
     }
     ctx.stroke();
 
-    // 6. City Circuit Track loop
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
-    ctx.lineWidth = 10;
+    const missionActive = Boolean(missionOverlay?.activeTarget);
+
+    // 6. City Circuit Track loop (dimmed during active missions so GPS route pops)
+    ctx.strokeStyle = missionActive
+      ? 'rgba(56, 189, 248, 0.24)'
+      : 'rgba(56, 189, 248, 0.85)';
+    ctx.lineWidth = missionActive ? 7 : 10;
     ctx.lineJoin = 'round';
     ctx.beginPath();
     CITY_CIRCUIT_CHECKPOINTS.forEach((cp, idx) => {
@@ -125,6 +129,33 @@ export class Minimap {
     });
     ctx.closePath();
     ctx.stroke();
+
+    // 6.5 Active Mission GPS Route Guide Line (street-grid-aware dashed polyline)
+    if (missionActive && missionOverlay?.activeTarget) {
+      const tgt = missionOverlay.activeTarget;
+      const routePts = missionOverlay.routePoints;
+      const routeColor = tgt.urgent ? '#f97316' : tgt.fragile ? '#facc15' : '#4ade80';
+
+      ctx.save();
+      ctx.strokeStyle = routeColor;
+      ctx.lineWidth = 10;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.setLineDash([20, 14]);
+      ctx.lineDashOffset = -elapsedSec * 42;
+      ctx.beginPath();
+      ctx.moveTo(playerX, playerZ);
+      if (routePts && routePts.length > 0) {
+        for (let i = 0; i < routePts.length; i++) {
+          ctx.lineTo(routePts[i].x, routePts[i].z);
+        }
+      } else {
+        ctx.lineTo(tgt.x, tgt.z);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
 
     // 7. Major Landmarks (Apex Spire & Ferris Wheel)
     ctx.fillStyle = '#38bdf8';
@@ -208,8 +239,8 @@ export class Minimap {
       }
     }
 
-    // 8. Active Next Checkpoint dot
-    const activeCp = CITY_CIRCUIT_CHECKPOINTS[nextCpIdx];
+    // 8. Active Next Checkpoint dot (hidden while a Mission is active)
+    const activeCp = missionActive ? undefined : CITY_CIRCUIT_CHECKPOINTS[nextCpIdx];
     if (activeCp) {
       ctx.fillStyle = '#4ade80';
       ctx.beginPath();

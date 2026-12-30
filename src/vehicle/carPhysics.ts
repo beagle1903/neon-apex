@@ -1,15 +1,18 @@
 import * as THREE from 'three';
 import {
   SurfaceType,
+  VISTA_COLLIDERS,
   getCanyonRoadCenterZ,
   getCanyonRoadYaw,
   getRoadCenterX,
   getRoadYaw,
+  getVistaRadiusAtY,
   isOnCanyonHighwayCorridor,
   sampleSurface,
 } from '../world/worldData';
 import {
   CITY_CONFIG,
+  LANDMARK_CYLINDER_COLLIDERS,
   getNearbyBuildingColliders,
   isInCityBounds,
 } from '../world/cityData';
@@ -347,7 +350,8 @@ export class CarPhysics {
         this.velocity.y = 0;
       }
 
-      this.resolveCollisions(propColliders);
+      const submergedCol = this.resolveCollisions(propColliders);
+      events.wallImpact = submergedCol.wallImpact;
 
       // Nose-heavy pitch & gentle roll bobbing while sinking
       const sinkRatio = Math.min(1, this.submergedTimer / 1.35);
@@ -698,7 +702,97 @@ export class CarPhysics {
       }
     }
 
-    // 2. Solid rural & park prop collisions (trees, boulders/rocks, cacti)
+    // 1b. Cylindrical Urban & Harbor Landmark Colliders (Central Park Fountain, Coastal Lighthouse)
+    for (let i = 0; i < LANDMARK_CYLINDER_COLLIDERS.length; i++) {
+      const cyl = LANDMARK_CYLINDER_COLLIDERS[i];
+      if (this.position.y - 0.5 > cyl.maxY || this.position.y + 1.3 < cyl.baseY) continue;
+
+      const dx = this.position.x - cyl.x;
+      const dz = this.position.z - cyl.z;
+      const minDist = carRadius + cyl.radius;
+      const dist2 = dx * dx + dz * dz;
+      if (dist2 >= minDist * minDist) continue;
+
+      let nx: number;
+      let nz: number;
+      let overlap: number;
+      if (dist2 > 0.0001) {
+        const dist = Math.sqrt(dist2);
+        nx = dx / dist;
+        nz = dz / dist;
+        overlap = minDist - dist;
+      } else {
+        nx = 1;
+        nz = 0;
+        overlap = minDist;
+      }
+
+      this.position.x += nx * overlap;
+      this.position.z += nz * overlap;
+
+      const vn = this.velocity.x * nx + this.velocity.z * nz;
+      if (vn < 0) {
+        const impact = Math.min(1, Math.abs(vn) / 24);
+        if (impact > maxWallImpact) maxWallImpact = impact;
+
+        const restitution = 0.28;
+        this.velocity.x -= (1 + restitution) * vn * nx;
+        this.velocity.z -= (1 + restitution) * vn * nz;
+        this.velocity.x *= 0.85;
+        this.velocity.z *= 0.85;
+      }
+    }
+
+    // 1c. Solid Alpine Mountain Peak & Red-Rock Canyon Mesa Colliders
+    for (let i = 0; i < VISTA_COLLIDERS.length; i++) {
+      const vista = VISTA_COLLIDERS[i];
+      if (this.position.y - 0.5 > vista.topY || this.position.y + 1.3 < vista.baseY) continue;
+
+      const effRadius = getVistaRadiusAtY(vista, this.position.y);
+      if (effRadius <= 0.1) continue;
+
+      const dx = this.position.x - vista.x;
+      const dz = this.position.z - vista.z;
+      const minDist = carRadius + effRadius;
+      const dist2 = dx * dx + dz * dz;
+      if (dist2 >= minDist * minDist) continue;
+
+      let nx: number;
+      let nz: number;
+      let overlap: number;
+      if (dist2 > 0.0001) {
+        const dist = Math.sqrt(dist2);
+        nx = dx / dist;
+        nz = dz / dist;
+        overlap = minDist - dist;
+      } else {
+        nx = 1;
+        nz = 0;
+        overlap = minDist;
+      }
+
+      this.position.x += nx * overlap;
+      this.position.z += nz * overlap;
+
+      const vn = this.velocity.x * nx + this.velocity.z * nz;
+      if (vn < 0) {
+        const impact = Math.min(1, Math.abs(vn) / 22);
+        const dmgMult = 1.35;
+        const restitution = 0.3;
+        this.velocity.x -= (1 + restitution) * vn * nx;
+        this.velocity.z -= (1 + restitution) * vn * nz;
+        this.velocity.x *= 0.82;
+        this.velocity.z *= 0.82;
+
+        if (impact * dmgMult > maxPropImpact * hitPropMult || hitPropKind === null) {
+          maxPropImpact = impact;
+          hitPropKind = 'rock';
+          hitPropMult = dmgMult;
+        }
+      }
+    }
+
+    // 2. Solid rural & park prop collisions (trees, boulders/rocks, cacti, sidewalk planters)
     for (let i = 0; i < propColliders.length; i++) {
       const prop = propColliders[i];
       if (this.position.y - 0.5 > prop.topY || this.position.y + 1.3 < prop.baseY) continue;
@@ -746,11 +840,11 @@ export class CarPhysics {
       }
     }
 
-    // 3. Golden Bay Suspension Bridge safety guardrails
+    // 3. Golden Bay Suspension Bridge & continuous south/north approach safety guardrails
     if (
-      this.position.z < CITY_CONFIG.BRIDGE_START_Z - 2 &&
-      this.position.z > CITY_CONFIG.BRIDGE_END_Z + 2 &&
-      Math.abs(this.position.x - CITY_CONFIG.BRIDGE_X) < CITY_CONFIG.BRIDGE_HALF_WIDTH + 4 &&
+      this.position.z <= CITY_CONFIG.BRIDGE_START_Z + 9 &&
+      this.position.z >= CITY_CONFIG.BRIDGE_END_Z - 12 &&
+      Math.abs(this.position.x - CITY_CONFIG.BRIDGE_X) < CITY_CONFIG.BRIDGE_HALF_WIDTH + 3.2 &&
       this.position.y > CITY_CONFIG.WATER_Y + 3
     ) {
       const limit = CITY_CONFIG.BRIDGE_HALF_WIDTH - 1.5;

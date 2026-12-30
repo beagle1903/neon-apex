@@ -3,6 +3,7 @@ import { fbm2D, hash2D, noise2D, smoothstep } from './noise';
 import {
   CITY_CONFIG,
   getBridgeHeight,
+  getHarborPierHeight,
   isInCityBounds,
   isOnCityPerimeterRoad,
   sampleCityGrid,
@@ -44,6 +45,136 @@ export interface GateInfo {
   z: number;
   yaw: number;
   radius: number;
+}
+
+export interface VistaCollider {
+  id: string;
+  kind: 'mountain' | 'mesa';
+  x: number;
+  z: number;
+  baseRadius: number;
+  topRadius: number;
+  baseY: number;
+  topY: number;
+  height: number;
+  meshCenterY: number;
+}
+
+/**
+ * Shared single-source-of-truth definitions for Alpine mountain peaks and
+ * Red-Rock Canyon mesas. Consumed by both LandmarksSystem visuals and
+ * CarPhysics collision resolution, placed clear of all active highway lanes.
+ */
+export const VISTA_COLLIDERS: readonly VistaCollider[] = [
+  // Alpine Mountain Peaks (ConeGeometry(1, 1, 7) centered at y = h * 0.42)
+  {
+    id: 'alpine-peak-west',
+    kind: 'mountain',
+    x: -420,
+    z: -1250,
+    baseRadius: 260,
+    topRadius: 0,
+    baseY: -0.08 * 210,
+    topY: 0.92 * 210,
+    height: 210,
+    meshCenterY: 210 * 0.42,
+  },
+  {
+    id: 'alpine-peak-summit',
+    kind: 'mountain',
+    x: -360,
+    z: -1580,
+    baseRadius: 240,
+    topRadius: 0,
+    baseY: -0.08 * 260,
+    topY: 0.92 * 260,
+    height: 260,
+    meshCenterY: 260 * 0.42,
+  },
+  {
+    id: 'alpine-peak-east',
+    kind: 'mountain',
+    x: 210,
+    z: -1280,
+    baseRadius: 250,
+    topRadius: 0,
+    baseY: -0.08 * 235,
+    topY: 0.92 * 235,
+    height: 235,
+    meshCenterY: 235 * 0.42,
+  },
+  {
+    id: 'alpine-peak-far-east',
+    kind: 'mountain',
+    x: 540,
+    z: -1200,
+    baseRadius: 290,
+    topRadius: 0,
+    baseY: -0.08 * 200,
+    topY: 0.92 * 200,
+    height: 200,
+    meshCenterY: 200 * 0.42,
+  },
+  {
+    id: 'alpine-peak-far-west',
+    kind: 'mountain',
+    x: -760,
+    z: -1100,
+    baseRadius: 240,
+    topRadius: 0,
+    baseY: -0.08 * 185,
+    topY: 0.92 * 185,
+    height: 185,
+    meshCenterY: 185 * 0.42,
+  },
+  // Red-Rock Canyon Mesas (CylinderGeometry(0.62, 1, 1, 7) centered at y = h * 0.44)
+  {
+    id: 'canyon-mesa-north',
+    kind: 'mesa',
+    x: -820,
+    z: -290,
+    baseRadius: 115,
+    topRadius: 115 * 0.62,
+    baseY: -0.06 * 115,
+    topY: 0.94 * 115,
+    height: 115,
+    meshCenterY: 115 * 0.44,
+  },
+  {
+    id: 'canyon-mesa-south',
+    kind: 'mesa',
+    x: -920,
+    z: 180,
+    baseRadius: 145,
+    topRadius: 145 * 0.62,
+    baseY: -0.06 * 130,
+    topY: 0.94 * 130,
+    height: 130,
+    meshCenterY: 130 * 0.44,
+  },
+  {
+    id: 'canyon-mesa-far-south',
+    kind: 'mesa',
+    x: -760,
+    z: 460,
+    baseRadius: 120,
+    topRadius: 120 * 0.62,
+    baseY: -0.06 * 95,
+    topY: 0.94 * 95,
+    height: 95,
+    meshCenterY: 95 * 0.44,
+  },
+];
+
+/**
+ * Returns the solid horizontal collision radius of a tapered Alpine peak cone
+ * or Red-Rock Canyon mesa frustum at world height `y` (matching the 7-sided
+ * faceted mesh silhouette tightly with `cos(pi/7) ~ 0.90` apothem fit).
+ */
+export function getVistaRadiusAtY(collider: VistaCollider, y: number): number {
+  const t = Math.max(0, Math.min(1, (y - collider.baseY) / collider.height));
+  const rawRadius = collider.baseRadius + (collider.topRadius - collider.baseRadius) * t;
+  return rawRadius * 0.92;
 }
 
 export interface SurfaceSample {
@@ -378,6 +509,12 @@ export function sampleSurface(x: number, z: number): SurfaceSample {
   const bridgeH = getBridgeHeight(x, z);
   if (bridgeH !== null && bridgeH > terrainY - 0.5) {
     return { height: bridgeH, surface: 'bridge', roadSignedDist: x - CITY_CONFIG.BRIDGE_X, waterSurfaceY: null };
+  }
+
+  // 1b. Check Harbor Wooden Pier deck so players can drive cleanly to the Coastal Lighthouse
+  const pierH = getHarborPierHeight(x, z);
+  if (pierH !== null && pierH > terrainY - 0.15) {
+    return { height: pierH, surface: 'bridge', roadSignedDist, waterSurfaceY: null };
   }
 
   // 2. Check stunt ramps in current & neighboring chunks

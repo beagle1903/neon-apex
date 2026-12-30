@@ -5,6 +5,7 @@ import {
   CITY_CONFIG,
   getBridgeHeight,
 } from './cityData';
+import { VISTA_COLLIDERS } from './worldData';
 import { createHighwaySignMaterial } from './billboardTextures';
 import { applyRoadWeatherResponse, getRoadTextureSet } from './roadTextures';
 
@@ -349,6 +350,30 @@ export class LandmarksSystem {
     railMesh.castShadow = true;
     railMesh.receiveShadow = true;
     bridgeGroup.add(railMesh);
+
+    // Continuous crimson approach barrier rails bridging the waterfront/Alpine transitions (z = -491..-500 & -940..-949)
+    const approachRailLen = 9.2;
+    const approachRailGeo = new THREE.BoxGeometry(railOuter - railInner, railHeight, approachRailLen);
+    const approachRails = new THREE.InstancedMesh(approachRailGeo, crimsonMat, 4);
+    approachRails.castShadow = true;
+    approachRails.receiveShadow = true;
+    const approachRailX = (railInner + railOuter) * 0.5;
+    const approachRailY = CITY_CONFIG.GROUND_Y + railHeight * 0.5;
+    const approachCoords: Array<[number, number]> = [
+      [-approachRailX, startZ + approachRailLen * 0.5 - 0.1],
+      [approachRailX, startZ + approachRailLen * 0.5 - 0.1],
+      [-approachRailX, endZ - approachRailLen * 0.5 + 0.1],
+      [approachRailX, endZ - approachRailLen * 0.5 + 0.1],
+    ];
+    for (let a = 0; a < approachCoords.length; a++) {
+      dummy.position.set(approachCoords[a][0], approachRailY, approachCoords[a][1]);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      approachRails.setMatrixAt(a, dummy.matrix);
+    }
+    approachRails.instanceMatrix.needsUpdate = true;
+    bridgeGroup.add(approachRails);
 
     // Steel expansion-joint threshold plates at both ends (z = -500 and z = -940)
     const jointGeo = new THREE.BoxGeometry(halfW * 2, 0.05, 0.9);
@@ -742,25 +767,19 @@ export class LandmarksSystem {
     const unitCone = new THREE.ConeGeometry(1, 1, 7);
     const unitMesa = new THREE.CylinderGeometry(0.62, 1, 1, 7);
 
-    const peaks: Array<[number, number, number, number]> = [
-      [-420, -1250, 260, 210],
-      [-140, -1340, 280, 260],
-      [210, -1280, 250, 235],
-      [540, -1200, 290, 200],
-      [-760, -1100, 240, 185],
-    ];
+    const peaks = VISTA_COLLIDERS.filter((v) => v.kind === 'mountain');
     const mountainMesh = new THREE.InstancedMesh(unitCone, alpineMat, peaks.length);
     const capMesh = new THREE.InstancedMesh(unitCone, snowCapMat, peaks.length);
     for (let i = 0; i < peaks.length; i++) {
-      const [px, pz, r, h] = peaks[i];
-      dummy.position.set(px, h * 0.42, pz);
+      const p = peaks[i];
+      dummy.position.set(p.x, p.meshCenterY, p.z);
       dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(r, h, r);
+      dummy.scale.set(p.baseRadius, p.height, p.baseRadius);
       dummy.updateMatrix();
       mountainMesh.setMatrixAt(i, dummy.matrix);
 
-      dummy.position.set(px, h * 0.72, pz);
-      dummy.scale.set(r * 0.42, h * 0.42, r * 0.42);
+      dummy.position.set(p.x, p.height * 0.72, p.z);
+      dummy.scale.set(p.baseRadius * 0.42, p.height * 0.42, p.baseRadius * 0.42);
       dummy.updateMatrix();
       capMesh.setMatrixAt(i, dummy.matrix);
     }
@@ -768,17 +787,13 @@ export class LandmarksSystem {
     capMesh.instanceMatrix.needsUpdate = true;
     this.group.add(mountainMesh, capMesh);
 
-    const mesas: Array<[number, number, number, number]> = [
-      [-820, -180, 115, 115],
-      [-920, 180, 145, 130],
-      [-760, 460, 120, 95],
-    ];
+    const mesas = VISTA_COLLIDERS.filter((v) => v.kind === 'mesa');
     const mesaMesh = new THREE.InstancedMesh(unitMesa, mesaMat, mesas.length);
     for (let i = 0; i < mesas.length; i++) {
-      const [mx, mz, r, h] = mesas[i];
-      dummy.position.set(mx, h * 0.44, mz);
+      const m = mesas[i];
+      dummy.position.set(m.x, m.meshCenterY, m.z);
       dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(r, h, r);
+      dummy.scale.set(m.baseRadius, m.height, m.baseRadius);
       dummy.updateMatrix();
       mesaMesh.setMatrixAt(i, dummy.matrix);
     }
@@ -896,7 +911,8 @@ export class LandmarksSystem {
     nextCheckpointIdx: number,
     nightFactor: number,
     wetness = 0,
-    snowFactor = 0
+    snowFactor = 0,
+    showCheckpoints = true
   ): void {
     this.ferrisWheelRim.rotation.z += dt * 0.22;
     this.lighthouseBeam.rotation.y += dt * 0.65;
@@ -925,7 +941,11 @@ export class LandmarksSystem {
       );
     }
 
-    if (nextCheckpointIdx !== this.lastActiveCheckpointIdx) {
+    this.checkpointIdleMesh.visible = showCheckpoints;
+    this.activeCheckpointRing.visible = showCheckpoints;
+    this.activeBeaconBeam.visible = showCheckpoints;
+
+    if (showCheckpoints && nextCheckpointIdx !== this.lastActiveCheckpointIdx) {
       this.lastActiveCheckpointIdx = nextCheckpointIdx;
       const d = this.cpDummy;
       for (let i = 0; i < CITY_CIRCUIT_CHECKPOINTS.length; i++) {

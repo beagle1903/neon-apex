@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { CarPhysics } from './carPhysics';
-import { CITY_CONFIG } from '../world/cityData';
-import { POND_WATER_Y, sampleSurface } from '../world/worldData';
+import { CITY_CONFIG, LANDMARK_CYLINDER_COLLIDERS } from '../world/cityData';
+import {
+  POND_WATER_Y,
+  VISTA_COLLIDERS,
+  WORLD_CONFIG,
+  getCanyonRoadCenterZ,
+  getRoadCenterX,
+  getVistaRadiusAtY,
+  sampleSurface,
+} from '../world/worldData';
 import type { PropCollider } from '../world/chunkManager';
 
 const IDLE_CONTROLS = { throttle: 0, steer: 0, handbrake: false, boost: false };
@@ -150,5 +158,157 @@ describe('CarPhysics — Wet-Road & Snow Handling Modifiers (T-07)', () => {
     }
     expect(highwayCar.forwardSpeed).toBeGreaterThan(35);
     expect(Math.abs(highwayCar.lateralSpeed)).toBeLessThan(3.0);
+  });
+});
+
+describe('CarPhysics — Solid Mountain & Mesa Collisions (#38)', () => {
+  it('blocks the car from clipping through Alpine mountain peaks and Red-Rock Canyon mesas with rock impact events', () => {
+    const mountain = VISTA_COLLIDERS.find((v) => v.kind === 'mountain')!;
+    const mesa = VISTA_COLLIDERS.find((v) => v.kind === 'mesa')!;
+    expect(mountain).toBeDefined();
+    expect(mesa).toBeDefined();
+
+    for (const vista of [mountain, mesa]) {
+      const car = new CarPhysics();
+      // Fixed-point solve the exact horizontal perimeter radius at local terrain elevation
+      let effR = vista.baseRadius * 0.8;
+      for (let iter = 0; iter < 5; iter++) {
+        const yAtEdge = sampleSurface(vista.x, vista.z + effR + 2.0).height + 0.85;
+        effR = getVistaRadiusAtY(vista, yAtEdge);
+      }
+
+      // Spawn just outside the south perimeter of the mountain/mesa and clear 0.5s teleport grace period
+      const startZ = vista.z + effR + 2.6;
+      car.teleportTo(vista.x, startZ, 0);
+      car.update(0.6, IDLE_CONTROLS);
+      car.position.z = startZ;
+      car.velocity.set(0, 0, -38);
+
+      let maxRockImpact = 0;
+      let sawRockKind = false;
+      let mult = 0;
+      for (let step = 0; step < 8; step++) {
+        const ev = car.update(0.04, IDLE_CONTROLS);
+        if (ev.propKind === 'rock' && ev.propImpact > maxRockImpact) {
+          maxRockImpact = ev.propImpact;
+          sawRockKind = true;
+          mult = ev.propDamageMultiplier;
+        }
+        if (maxRockImpact > 0.3) break;
+      }
+
+      expect(sawRockKind).toBe(true);
+      expect(maxRockImpact).toBeGreaterThan(0.35);
+      expect(mult).toBeGreaterThanOrEqual(1.25);
+      // Must be deflected outward (cannot penetrate inside the collider radius)
+      const distAfter = Math.hypot(car.position.x - vista.x, car.position.z - vista.z);
+      const actualR = getVistaRadiusAtY(vista, car.position.y);
+      expect(distAfter).toBeGreaterThanOrEqual(actualR + 1.55);
+      // Velocity normal component must bounce back (+Z)
+      expect(car.velocity.z).toBeGreaterThan(0);
+
+      // Applying impact damage scales with impact and can wreck the car via standard damage loop
+      const dmg = car.applyImpactDamage(maxRockImpact, mult);
+      expect(dmg).toBeGreaterThan(0);
+      for (let hit = 0; hit < 4 && !car.isWrecked; hit++) {
+        car.update(0.4, IDLE_CONTROLS);
+        car.applyImpactDamage(1.0, mult);
+      }
+      expect(car.isWrecked).toBe(true);
+      expect(car.damage).toBe(100);
+    }
+  });
+
+  it('keeps Alpine Mountain Highway and Red-Rock Canyon Highway corridors completely clear of vista colliders', () => {
+    const safeRoadClearance = WORLD_CONFIG.ROAD_HALF_WIDTH + WORLD_CONFIG.SHOULDER_WIDTH + 4;
+
+    // Sweep Alpine Highway (z = -940..-1800)
+    for (let z = -940; z >= -1800; z -= 10) {
+      const rx = getRoadCenterX(z);
+      const ry = sampleSurface(rx, z).height + 0.8;
+      for (const vista of VISTA_COLLIDERS) {
+        const dist = Math.hypot(rx - vista.x, z - vista.z);
+        const effR = getVistaRadiusAtY(vista, ry);
+        expect(dist - effR).toBeGreaterThan(safeRoadClearance);
+      }
+    }
+
+    // Sweep Red-Rock Canyon Highway (x = -480..-1400)
+    for (let x = -480; x >= -1400; x -= 10) {
+      const cz = getCanyonRoadCenterZ(x);
+      const cy = sampleSurface(x, cz).height + 0.8;
+      for (const vista of VISTA_COLLIDERS) {
+        const dist = Math.hypot(x - vista.x, cz - vista.z);
+        const effR = getVistaRadiusAtY(vista, cy);
+        expect(dist - effR).toBeGreaterThan(safeRoadClearance);
+      }
+    }
+  });
+});
+
+describe('CarPhysics — Urban/Harbor Landmark Colliders & Bridge Approach Guardrails (#46)', () => {
+  it('blocks driving through Central Park Fountain, Harbor Lighthouse, Highway Gantry legs, and Start/Finish Arch pillars', () => {
+    const fountain = LANDMARK_CYLINDER_COLLIDERS.find((c) => c.id === 'central-park-fountain')!;
+    const lighthouse = LANDMARK_CYLINDER_COLLIDERS.find((c) => c.id === 'harbor-lighthouse')!;
+
+    // 1. Central Park Fountain (car launching/skimming into stone fountain rim at (0, 160))
+    {
+      const car = new CarPhysics();
+      car.teleportTo(fountain.x, fountain.z + fountain.radius + 2.2, 0);
+      car.position.y = CITY_CONFIG.GROUND_Y + 0.6;
+      car.velocity.set(0, 0, -24);
+      const ev = car.update(0.05, IDLE_CONTROLS);
+      expect(ev.wallImpact).toBeGreaterThan(0.3);
+      expect(Math.hypot(car.position.x - fountain.x, car.position.z - fountain.z)).toBeGreaterThanOrEqual(
+        fountain.radius + 1.55
+      );
+    }
+
+    // 2. Harbor Wooden Pier is drivable and Coastal Lighthouse blocks solidly
+    {
+      const pierSurface = sampleSurface(lighthouse.x, lighthouse.z + 10);
+      expect(pierSurface.waterSurfaceY).toBeNull();
+      const car = new CarPhysics();
+      car.teleportTo(lighthouse.x, lighthouse.z + lighthouse.radius + 2.2, 0);
+      car.velocity.set(0, 0, -24);
+      const ev = car.update(0.05, IDLE_CONTROLS);
+      expect(car.isSubmerged).toBe(false);
+      expect(ev.wallImpact).toBeGreaterThan(0.3);
+      expect(Math.hypot(car.position.x - lighthouse.x, car.position.z - lighthouse.z)).toBeGreaterThanOrEqual(
+        lighthouse.radius + 1.55
+      );
+    }
+
+    // 3. Highway Gantry steel leg at (12.2, -478)
+    {
+      const car = new CarPhysics();
+      car.teleportTo(12.2, -475.8, 0);
+      car.velocity.set(0, 0, -24);
+      const ev = car.update(0.05, IDLE_CONTROLS);
+      expect(ev.wallImpact).toBeGreaterThan(0.3);
+      expect(car.position.z).toBeGreaterThan(-477.4);
+    }
+
+    // 4. Start/Finish Arch pillar at (-11.4, 0)
+    {
+      const car = new CarPhysics();
+      car.teleportTo(-11.4, 2.2, 0);
+      car.velocity.set(0, 0, -24);
+      const ev = car.update(0.05, IDLE_CONTROLS);
+      expect(ev.wallImpact).toBeGreaterThan(0.3);
+      expect(car.position.z).toBeGreaterThan(0.5);
+    }
+  });
+
+  it('enforces continuous bridge approach guardrails across the south entrance (z = -492..-504)', () => {
+    for (const z of [-494, -500, -504]) {
+      const car = new CarPhysics();
+      car.teleportTo(CITY_CONFIG.BRIDGE_HALF_WIDTH - 2.0, z, -Math.PI / 2);
+      car.velocity.set(18, 0, 0); // Driving sideways toward the bay drop-off
+      const ev = car.update(0.08, IDLE_CONTROLS);
+      expect(ev.wallImpact).toBeGreaterThan(0.2);
+      expect(car.position.x).toBeLessThanOrEqual(CITY_CONFIG.BRIDGE_HALF_WIDTH - 1.49);
+      expect(car.isSubmerged).toBe(false);
+    }
   });
 });
