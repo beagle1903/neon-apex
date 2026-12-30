@@ -90,6 +90,28 @@ export function isInCityBounds(x: number, z: number): boolean {
   );
 }
 
+/**
+ * True on the full roadway footprint of the 4 city perimeter avenues
+ * (including the outer half-width extending `ROAD_WIDTH / 2` outside MIN/MAX bounds).
+ */
+export function isOnCityPerimeterRoad(x: number, z: number): boolean {
+  const halfRoad = CITY_CONFIG.ROAD_WIDTH * 0.5;
+  if (
+    x < CITY_CONFIG.MIN_X - halfRoad ||
+    x > CITY_CONFIG.MAX_X + halfRoad ||
+    z < CITY_CONFIG.MIN_Z - halfRoad ||
+    z > CITY_CONFIG.MAX_Z + halfRoad
+  ) {
+    return false;
+  }
+  return (
+    Math.abs(x - CITY_CONFIG.MIN_X) <= halfRoad ||
+    Math.abs(x - CITY_CONFIG.MAX_X) <= halfRoad ||
+    Math.abs(z - CITY_CONFIG.MIN_Z) <= halfRoad ||
+    Math.abs(z - CITY_CONFIG.MAX_Z) <= halfRoad
+  );
+}
+
 export function isInBayWater(x: number, z: number): boolean {
   return z < CITY_CONFIG.BAY_START_Z && z > CITY_CONFIG.BAY_END_Z && Math.abs(x) < 1200;
 }
@@ -104,8 +126,8 @@ export function getBridgeHeight(x: number, z: number): number | null {
   }
   const len = CITY_CONFIG.BRIDGE_START_Z - CITY_CONFIG.BRIDGE_END_Z; // 440
   const t = (CITY_CONFIG.BRIDGE_START_Z - z) / len; // 0..1
-  // Smooth arch climbing from GROUND_Y (4) up to BRIDGE_PEAK_Y (22) and back down
-  const arch = Math.sin(t * Math.PI);
+  // C^infinity cosine-bell arch with zero slope (dY/dZ = 0) at both ends (z=-500, z=-940) and crest (z=-720)
+  const arch = 0.5 * (1 - Math.cos(t * Math.PI * 2));
   return CITY_CONFIG.GROUND_Y + arch * (CITY_CONFIG.BRIDGE_PEAK_Y - CITY_CONFIG.GROUND_Y);
 }
 

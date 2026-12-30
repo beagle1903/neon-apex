@@ -53,13 +53,21 @@ describe('WeatherSystem — State Controller, Biome Snow & Precipitation (T-04/T
     expect(weather.getBadgeLabel()).toBe('SNOW');
 
     for (let i = 0; i < 60; i++) weather.update(0.05, alpinePos, vel);
-    expect(weather.getAtmosphere().snowFactor).toBeGreaterThan(0.75);
+    expect(weather.getAtmosphere().snowFactor).toBeGreaterThan(0.9);
     expect(weather.getActiveParticleCounts().snow).toBeGreaterThan(200);
-    expect(weather.getActiveParticleCounts().rain).toBeLessThan(
-      weather.getActiveParticleCounts().snow
-    );
+    expect(weather.getActiveParticleCounts().rain).toBe(0);
 
-    // Returning south across Golden Bay restores rain
+    // Storm-tier Alpine weather displays BLIZZARD badge and emits 0 rain streaks
+    weather.setWeather('storm', false);
+    for (let i = 0; i < 60; i++) weather.update(0.05, alpinePos, vel);
+    expect(weather.getState()).toBe('snow');
+    expect(weather.getBadgeLabel()).toBe('BLIZZARD');
+    expect(weather.getToastLabel()).toBe('ALPINE BLIZZARD');
+    expect(weather.getActiveParticleCounts().rain).toBe(0);
+    expect(weather.getActiveParticleCounts().snow).toBeGreaterThan(400);
+
+    // Returning south across Golden Bay restores storm/rain
+    weather.setWeather('rain', false);
     const backEv = weather.update(0.05, cityPos, vel);
     expect(backEv.effectiveStateChanged).toBe(true);
     expect(backEv.newState).toBe('rain');

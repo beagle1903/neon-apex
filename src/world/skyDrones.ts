@@ -297,9 +297,18 @@ export class SkyLifeSystem {
     return blimp;
   }
 
+  getDroneConeState(): { opacity: number; visible: boolean } {
+    return {
+      opacity: this.droneConeMat.opacity,
+      visible: this.droneConeMesh.visible,
+    };
+  }
+
   update(dt: number, time: number, nightFactor: number): void {
-    // 1. Update batched patrolling sky drones
-    this.droneConeMat.opacity = 0.08 + nightFactor * 0.16;
+    // 1. Update batched patrolling sky drones (fade scanner cones out completely in daylight)
+    const coneVis = Math.max(0, Math.min(1, (nightFactor - 0.2) / 0.8));
+    this.droneConeMat.opacity = coneVis * 0.24;
+    this.droneConeMesh.visible = coneVis > 0.01;
 
     for (let i = 0; i < this.drones.length; i++) {
       const d = this.drones[i];

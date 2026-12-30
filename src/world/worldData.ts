@@ -4,6 +4,7 @@ import {
   CITY_CONFIG,
   getBridgeHeight,
   isInCityBounds,
+  isOnCityPerimeterRoad,
   sampleCityGrid,
 } from './cityData';
 
@@ -141,9 +142,16 @@ export function getBiomeValue(x: number, z: number): number {
 }
 
 function getCityBlendMask(x: number, z: number): number {
-  // 1 inside city plateau, smoothly drops to 0 outside
-  const dx = Math.max(0, Math.max(CITY_CONFIG.MIN_X - x, x - CITY_CONFIG.MAX_X));
-  const dz = Math.max(0, Math.max(CITY_CONFIG.MIN_Z - z, z - CITY_CONFIG.MAX_Z));
+  // 1 across the city plateau + outer perimeter avenue lanes (11m half-road + 3m flat apron), smoothly drops to 0 outside
+  const perimeterMargin = CITY_CONFIG.ROAD_WIDTH * 0.5 + 3;
+  const dx = Math.max(
+    0,
+    Math.max(CITY_CONFIG.MIN_X - perimeterMargin - x, x - (CITY_CONFIG.MAX_X + perimeterMargin))
+  );
+  const dz = Math.max(
+    0,
+    Math.max(CITY_CONFIG.MIN_Z - perimeterMargin - z, z - (CITY_CONFIG.MAX_Z + perimeterMargin))
+  );
   const dist = Math.hypot(dx, dz);
   return 1 - smoothstep(0, 85, dist);
 }
@@ -208,9 +216,11 @@ export function getTerrainHeight(x: number, z: number): number {
       return CITY_CONFIG.GROUND_Y + Math.max(0, parkHill) * parkEdge;
     }
 
-    const grid = sampleCityGrid(x, z);
-    if (grid.isSidewalk) {
-      return CITY_CONFIG.GROUND_Y + 0.16;
+    if (isInCityBounds(x, z)) {
+      const grid = sampleCityGrid(x, z);
+      if (grid.isSidewalk) {
+        return CITY_CONFIG.GROUND_Y + 0.16;
+      }
     }
     return CITY_CONFIG.GROUND_Y;
   }
@@ -293,6 +303,14 @@ export function getChunkRamp(cx: number, cz: number): RampInfo | null {
   const rz = (cz + 0.22 + hash2D(cx, cz, 5513) * 0.56) * size;
   const roadDist = Math.abs(getRoadSignedDistance(rx, rz));
   if (roadDist < WORLD_CONFIG.ROAD_HALF_WIDTH + 6) return null;
+  if (
+    rx >= CITY_CONFIG.MIN_X - 24 &&
+    rx <= CITY_CONFIG.MAX_X + 24 &&
+    rz >= CITY_CONFIG.MIN_Z - 24 &&
+    rz <= CITY_CONFIG.MAX_Z + 24
+  ) {
+    return null;
+  }
 
   const baseY = getTerrainHeight(rx, rz) - 0.4;
   if (baseY < CITY_CONFIG.WATER_Y + 1) return null;
@@ -406,6 +424,11 @@ export function sampleSurface(x: number, z: number): SurfaceSample {
       return { height: bestH, surface: 'road', roadSignedDist: 0, waterSurfaceY: null };
     }
     return { height: bestH, surface: 'sidewalk', roadSignedDist: 10, waterSurfaceY: null };
+  }
+
+  // 4b. Outer half-lanes of the 4 city perimeter avenues
+  if (isOnCityPerimeterRoad(x, z)) {
+    return { height: bestH, surface: 'road', roadSignedDist: 0, waterSurfaceY: null };
   }
 
   // 5. Wilderness surface classification

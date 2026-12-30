@@ -40,7 +40,7 @@ function getTargets(baseState: WeatherBaseState, effectiveState: WeatherState): 
     const heavy = baseState === 'storm';
     return {
       wetness: heavy ? 0.28 : 0.2,
-      snowFactor: heavy ? 1.0 : 0.82,
+      snowFactor: 1.0,
       fogFactor: heavy ? 0.72 : 0.5,
       overcastFactor: heavy ? 0.72 : 0.52,
       precipIntensity: heavy ? 1.0 : 0.76,
@@ -280,7 +280,7 @@ export class WeatherSystem {
       case 'storm':
         return 'STORM';
       case 'snow':
-        return 'SNOW';
+        return this.baseState === 'storm' ? 'BLIZZARD' : 'SNOW';
     }
   }
 
@@ -448,8 +448,11 @@ export class WeatherSystem {
     const cy = anchorPos.y + this.boxYOffset;
     const cz = anchorPos.z + leadZ;
 
-    const rainAmount = this.precipIntensity * (1 - this.snowFactor);
-    const snowAmount = this.precipIntensity * this.snowFactor;
+    const isAlpineSnow = this.effectiveState === 'snow';
+    const rainAmount = isAlpineSnow ? 0 : this.precipIntensity * (1 - this.snowFactor);
+    const snowAmount = isAlpineSnow
+      ? this.precipIntensity * Math.max(this.snowFactor, 0.25)
+      : this.precipIntensity * this.snowFactor;
 
     const targetRain =
       rainAmount > 0.02
