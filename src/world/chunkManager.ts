@@ -1389,6 +1389,15 @@ export class ChunkManager {
       dummy.scale.set(0.55, 0.72, 0.55);
       dummy.updateMatrix();
       batch.planterTrunks.push(dummy.matrix.clone());
+
+      propColliders.push({
+        x: px,
+        z: pz,
+        baseY: ly,
+        topY: ly + 3.6,
+        radius: 1.15,
+        kind: 'tree',
+      });
     }
 
     // Dual-axis Cantilevered 3-Lens Intersection Traffic Signals at the NW corner of the block

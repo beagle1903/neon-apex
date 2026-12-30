@@ -4,6 +4,7 @@ import {
   MISSION_CATALOG,
   MissionSystem,
   calculateMissionPayout,
+  computeMissionRoute,
   evaluateMissionMedal,
 } from './missions';
 import { CITY_CIRCUIT_CHECKPOINTS } from '../world/cityData';
@@ -235,5 +236,36 @@ describe('MissionSystem', () => {
       sys.update(10, 10, new THREE.Vector3(mission.endX, 4.7, mission.endZ));
       sys.resetRecords();
     }).not.toThrow();
+  });
+
+  it('computes street-grid-aware mission routes and drives the 3D navigation chevron (#48)', () => {
+    // 1. Downtown Express route: (80, 0) -> (400, -400) should include a 90-degree city grid turn waypoint
+    const cityRoute = computeMissionRoute(80, 0, 400, -400);
+    expect(cityRoute.length).toBeGreaterThanOrEqual(2);
+    expect(cityRoute[cityRoute.length - 1]).toEqual({ x: 400, z: -400 });
+    // First waypoint should stay aligned on an avenue before turning
+    expect(cityRoute[0].x === 80 || cityRoute[0].z === 0).toBe(true);
+
+    // 2. Cross-biome Canyon -> City -> Bridge -> Alps route should pass through Canyon gateway & Golden Bay Bridge
+    const crossRoute = computeMissionRoute(-720, -100, 0, -980);
+    expect(crossRoute.some((p) => p.x === -480 && p.z === -160)).toBe(true);
+    expect(crossRoute.some((p) => p.x === 0 && p.z === -480)).toBe(true);
+    expect(crossRoute[crossRoute.length - 1]).toEqual({ x: 0, z: -980 });
+
+    // 3. 3D navigation chevron shows during active missions, tracks player & route, and hides on cancel
+    const sys = new MissionSystem('test:missions:nav');
+    expect(sys.getNavigationChevronState().visible).toBe(false);
+
+    const mission = MISSION_CATALOG[0];
+    sys.startMission(mission.id);
+    sys.update(0.1, 1.0, new THREE.Vector3(mission.startX, 4.7, mission.startZ));
+
+    const nav = sys.getNavigationChevronState();
+    expect(nav.visible).toBe(true);
+    expect(nav.y).toBeGreaterThan(6.5);
+    expect(sys.getMinimapOverlay().routePoints?.length).toBeGreaterThanOrEqual(1);
+
+    sys.cancelMission();
+    expect(sys.getNavigationChevronState().visible).toBe(false);
   });
 });

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CITY_CONFIG, isInCityBounds } from '../world/cityData';
 import {
   getCanyonRoadCenterZ,
   getCanyonRoadYaw,
@@ -81,9 +82,144 @@ export interface CargoDamageEvent {
   failed: MissionOutcome | null;
 }
 
+export interface RoutePoint {
+  x: number;
+  z: number;
+}
+
 export interface MinimapMissionOverlay {
   activeTarget: { x: number; z: number; fragile: boolean; urgent: boolean } | null;
   startPads: ReadonlyArray<{ x: number; z: number; fragile: boolean; completed: boolean }>;
+  routePoints?: ReadonlyArray<RoutePoint>;
+}
+
+export interface NavChevronState {
+  visible: boolean;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  targetX: number;
+  targetZ: number;
+}
+
+function snapToCityAvenue(val: number, min: number, max: number): number {
+  const pitch = CITY_CONFIG.BLOCK_PITCH;
+  const snapped = Math.round(val / pitch) * pitch;
+  return Math.max(min, Math.min(max, snapped));
+}
+
+function crossesCentralParkZ(x: number, z0: number, z1: number): boolean {
+  if (Math.abs(x) >= 72) return false;
+  const lo = Math.min(z0, z1);
+  const hi = Math.max(z0, z1);
+  return lo < 232 && hi > 88;
+}
+
+function crossesCentralParkX(z: number, x0: number, x1: number): boolean {
+  if (z <= 88 || z >= 232) return false;
+  const lo = Math.min(x0, x1);
+  const hi = Math.max(x0, x1);
+  return lo < 72 && hi > -72;
+}
+
+/**
+ * Computes a street-grid-aware sequence of GPS route waypoints from `(playerX, playerZ)`
+ * to `(endX, endZ)` so downtown skyscrapers never turn 90-degree avenue turns into guesswork.
+ * Writes into `out` in-place to stay zero-allocation in hot frames.
+ */
+export function computeMissionRoute(
+  playerX: number,
+  playerZ: number,
+  endX: number,
+  endZ: number,
+  out: RoutePoint[] = []
+): RoutePoint[] {
+  out.length = 0;
+
+  const pushUnique = (x: number, z: number) => {
+    const prevX = out.length > 0 ? out[out.length - 1].x : playerX;
+    const prevZ = out.length > 0 ? out[out.length - 1].z : playerZ;
+    if (Math.hypot(x - prevX, z - prevZ) < 18) return;
+    out.push({ x, z });
+  };
+
+  const inCityArea = (x: number, z: number) =>
+    isInCityBounds(x, z) ||
+    (x >= CITY_CONFIG.MIN_X - 24 &&
+      x <= CITY_CONFIG.MAX_X + 24 &&
+      z >= CITY_CONFIG.MIN_Z - 24 &&
+      z <= CITY_CONFIG.MAX_Z + 24);
+
+  const playerInCity = inCityArea(playerX, playerZ);
+  const endNorthOfBay = endZ < CITY_CONFIG.BRIDGE_START_Z;
+  const endInCanyon = endX < CITY_CONFIG.MIN_X - 24;
+  const playerInCanyon = playerX < CITY_CONFIG.MIN_X - 24;
+
+  // Helper to append a clean 90-degree city-grid L-route between two city points
+  const appendCityGridRoute = (fromX: number, fromZ: number, toX: number, toZ: number) => {
+    if (Math.hypot(toX - fromX, toZ - fromZ) <= 95) {
+      pushUnique(toX, toZ);
+      return;
+    }
+
+    const snapX = snapToCityAvenue(fromX, CITY_CONFIG.MIN_X, CITY_CONFIG.MAX_X);
+    const snapZ = snapToCityAvenue(fromZ, CITY_CONFIG.MIN_Z, CITY_CONFIG.MAX_Z);
+    const goalX = snapToCityAvenue(toX, CITY_CONFIG.MIN_X, CITY_CONFIG.MAX_X);
+    const goalZ = snapToCityAvenue(toZ, CITY_CONFIG.MIN_Z, CITY_CONFIG.MAX_Z);
+
+    const preferNS = Math.abs(fromX - snapX) <= Math.abs(fromZ - snapZ);
+    if (preferNS) {
+      let cornerX = snapX;
+      if (crossesCentralParkZ(cornerX, fromZ, goalZ)) {
+        cornerX = toX >= fromX ? 80 : -80;
+        pushUnique(cornerX, snapZ);
+      }
+      if (Math.abs(goalZ - fromZ) > 22) {
+        pushUnique(cornerX, goalZ);
+      }
+    } else {
+      let cornerZ = snapZ;
+      if (crossesCentralParkX(cornerZ, fromX, goalX)) {
+        cornerZ = toZ <= fromZ ? 80 : 240;
+        pushUnique(snapX, cornerZ);
+      }
+      if (Math.abs(goalX - fromX) > 22) {
+        pushUnique(goalX, cornerZ);
+      }
+    }
+    pushUnique(toX, toZ);
+  };
+
+  if (playerInCanyon && !endInCanyon) {
+    // Route east out of Red-Rock Canyon into Neo Metro's z=-160 avenue
+    pushUnique(CITY_CONFIG.MIN_X, -160);
+    if (endNorthOfBay) {
+      appendCityGridRoute(CITY_CONFIG.MIN_X, -160, 0, CITY_CONFIG.MIN_Z);
+      pushUnique(0, CITY_CONFIG.BRIDGE_END_Z);
+    } else {
+      appendCityGridRoute(CITY_CONFIG.MIN_X, -160, endX, endZ);
+    }
+  } else if (playerInCity) {
+    if (endNorthOfBay) {
+      appendCityGridRoute(playerX, playerZ, 0, CITY_CONFIG.MIN_Z);
+      pushUnique(0, CITY_CONFIG.BRIDGE_END_Z);
+    } else if (endInCanyon) {
+      appendCityGridRoute(playerX, playerZ, CITY_CONFIG.MIN_X, -160);
+    } else {
+      appendCityGridRoute(playerX, playerZ, endX, endZ);
+    }
+  } else if (playerZ > CITY_CONFIG.BRIDGE_END_Z && endNorthOfBay && Math.abs(playerX) < 40) {
+    // On Golden Bay Bridge heading north toward Alpine highway
+    pushUnique(0, CITY_CONFIG.BRIDGE_END_Z);
+  }
+
+  // Always conclude at the exact destination point
+  const last = out.length > 0 ? out[out.length - 1] : null;
+  if (!last || Math.hypot(endX - last.x, endZ - last.z) > 4) {
+    out.push({ x: endX, z: endZ });
+  }
+  return out;
 }
 
 export const MISSION_STORAGE_KEY = 'neon-apex:missions:v1';
@@ -255,6 +391,16 @@ export class MissionSystem {
   private readonly destOuterRing: THREE.Mesh;
   private readonly destInnerRing: THREE.Mesh;
 
+  // Floating 3D directional GPS chevron rendered above the player car during active missions
+  private readonly navChevronGroup = new THREE.Group();
+  private readonly navChevronOuterMat: THREE.MeshBasicMaterial;
+  private readonly navChevronCoreMat: THREE.MeshBasicMaterial;
+  private navChevronYaw = 0;
+  private navChevronInitialized = false;
+  private navTargetX = 0;
+  private navTargetZ = 0;
+  private readonly routeScratch: RoutePoint[] = [];
+
   private readonly records = new Map<string, MissionRecord>();
 
   private state: MissionState = 'idle';
@@ -286,6 +432,7 @@ export class MissionSystem {
     this.activeOverlayScratch = {
       activeTarget: this.activeTargetScratch,
       startPads: [],
+      routePoints: this.routeScratch,
     };
     this.idleStartPadsScratch = MISSION_CATALOG.map((m) => ({
       x: m.startX,
@@ -371,6 +518,45 @@ export class MissionSystem {
 
     this.destGroup.visible = false;
     this.group.add(this.destGroup);
+
+    // Floating 3D Directional GPS Chevron (points along local -Z toward next route waypoint)
+    const arrowShape = new THREE.Shape();
+    arrowShape.moveTo(0, 1.35);
+    arrowShape.lineTo(0.95, -0.75);
+    arrowShape.lineTo(0, -0.22);
+    arrowShape.lineTo(-0.95, -0.75);
+    arrowShape.closePath();
+
+    const outerArrowGeo = new THREE.ExtrudeGeometry(arrowShape, {
+      depth: 0.24,
+      bevelEnabled: false,
+    });
+    outerArrowGeo.center();
+    outerArrowGeo.rotateX(-Math.PI / 2);
+
+    this.navChevronOuterMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+    });
+    const outerArrowMesh = new THREE.Mesh(outerArrowGeo, this.navChevronOuterMat);
+    outerArrowMesh.renderOrder = 4;
+
+    const coreArrowGeo = outerArrowGeo.clone();
+    coreArrowGeo.scale(0.58, 1.35, 0.58);
+    this.navChevronCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.96,
+      depthWrite: false,
+    });
+    const coreArrowMesh = new THREE.Mesh(coreArrowGeo, this.navChevronCoreMat);
+    coreArrowMesh.renderOrder = 5;
+
+    this.navChevronGroup.add(outerArrowMesh, coreArrowMesh);
+    this.navChevronGroup.visible = false;
+    this.group.add(this.navChevronGroup);
   }
 
   private buildStartPads(): void {
@@ -468,6 +654,22 @@ export class MissionSystem {
     return this.lastMissionId;
   }
 
+  getRemainingSec(): number {
+    return this.state === 'active' ? this.remainingSec : 0;
+  }
+
+  getNavigationChevronState(): NavChevronState {
+    return {
+      visible: this.navChevronGroup.visible,
+      x: this.navChevronGroup.position.x,
+      y: this.navChevronGroup.position.y,
+      z: this.navChevronGroup.position.z,
+      yaw: this.navChevronYaw,
+      targetX: this.navTargetX,
+      targetZ: this.navTargetZ,
+    };
+  }
+
   getRecord(missionId: string): Readonly<MissionRecord> {
     return (
       this.records.get(missionId) ?? {
@@ -507,6 +709,8 @@ export class MissionSystem {
     this.destGroup.position.set(mission.endX, endY, mission.endZ);
     this.destGroup.visible = true;
     this.startPadsGroup.visible = false;
+    this.navChevronInitialized = false;
+    this.navChevronGroup.visible = true;
     this.updateDestinationColors(false);
 
     return mission;
@@ -523,6 +727,8 @@ export class MissionSystem {
     this.remainingSec = 0;
     this.cargoHitFlash = 0;
     this.destGroup.visible = false;
+    this.navChevronGroup.visible = false;
+    this.routeScratch.length = 0;
     this.startPadsGroup.visible = true;
     return cancelled;
   }
@@ -549,6 +755,8 @@ export class MissionSystem {
     this.state = 'failed';
     this.resultHoldTimer = 3.0;
     this.destGroup.visible = false;
+    this.navChevronGroup.visible = false;
+    this.routeScratch.length = 0;
     this.startPadsGroup.visible = true;
     return outcome;
   }
@@ -640,6 +848,44 @@ export class MissionSystem {
       this.destMarker.rotation.y = elapsedTotal * 2.2;
       this.destMarker.position.y = 10.5 + Math.sin(elapsedTotal * 3.2) * 1.4;
       this.destBeamMat.opacity = (urgent ? 0.28 : 0.19) + Math.sin(elapsedTotal * 5) * 0.06;
+
+      // Update street-grid-aware GPS route polyline & floating 3D navigation chevron above car
+      computeMissionRoute(
+        playerPos.x,
+        playerPos.z,
+        this.activeMission.endX,
+        this.activeMission.endZ,
+        this.routeScratch
+      );
+      const nextWp = this.routeScratch[0] ?? {
+        x: this.activeMission.endX,
+        z: this.activeMission.endZ,
+      };
+      this.navTargetX = nextWp.x;
+      this.navTargetZ = nextWp.z;
+
+      const toX = nextWp.x - playerPos.x;
+      const toZ = nextWp.z - playerPos.z;
+      const desiredYaw = Math.atan2(-toX, -toZ);
+      if (!this.navChevronInitialized) {
+        this.navChevronYaw = desiredYaw;
+        this.navChevronInitialized = true;
+      } else {
+        let diff = desiredYaw - this.navChevronYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.navChevronYaw += diff * Math.min(1, dt * 9.5);
+      }
+
+      const bob = Math.sin(elapsedTotal * (urgent ? 9 : 4.5)) * 0.14;
+      this.navChevronGroup.visible = true;
+      this.navChevronGroup.position.set(playerPos.x, playerPos.y + 2.85 + bob, playerPos.z);
+      this.navChevronGroup.rotation.set(0.14, this.navChevronYaw, 0, 'YXZ');
+      const chevronPulse = 1 + Math.sin(elapsedTotal * (urgent ? 10 : 4.2)) * 0.08;
+      this.navChevronGroup.scale.setScalar(chevronPulse);
+      const chevronHex = urgent ? 0xf97316 : this.activeMission.fragile ? 0xfacc15 : 0x38bdf8;
+      this.navChevronOuterMat.color.setHex(chevronHex);
+      this.navChevronOuterMat.opacity = urgent ? 0.94 : 0.86;
 
       // Check destination arrival first (player reaching pad right at the buzzer wins!)
       const dist = Math.hypot(
@@ -804,6 +1050,8 @@ export class MissionSystem {
     this.state = 'completed';
     this.resultHoldTimer = 3.0;
     this.destGroup.visible = false;
+    this.navChevronGroup.visible = false;
+    this.routeScratch.length = 0;
     this.startPadsGroup.visible = true;
     return outcome;
   }

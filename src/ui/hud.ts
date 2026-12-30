@@ -127,6 +127,11 @@ export class Hud {
     this.controlsEl = document.getElementById('hud-controls')!;
     this.camBadgeEl = document.getElementById('hud-cam')!;
     this.audioBadgeEl = document.getElementById('hud-audio')!;
+
+    // Auto-collapse the controls reference card on compact desktop viewports (toggleable via [H])
+    if (typeof window !== 'undefined' && window.innerWidth <= 1180) {
+      this.controlsEl.classList.add('collapsed');
+    }
   }
 
   toggleControls(): void {
@@ -190,8 +195,15 @@ export class Hud {
     this.scoreEl.textContent = car.totalScore.toLocaleString();
     this.zoneEl.textContent = race.zoneName;
 
-    const bestText = race.bestLapSec !== null ? `  •  BEST ${formatLapTime(race.bestLapSec)}` : '';
-    this.raceEl.textContent = `LAP ${race.lapNumber}  •  CP ${race.checkpointIndex}/${race.totalCheckpoints}  •  ${formatLapTime(race.lapTimeSec)}${bestText}`;
+    const missionActive = mission?.state === 'active' && mission.activeMission !== null;
+    if (missionActive && mission.activeMission) {
+      this.raceEl.textContent = mission.fragile
+        ? `FRAGILE DELIVERY  •  ${mission.activeMission.biome}`
+        : `MISSION ACTIVE  •  ${mission.activeMission.biome}`;
+    } else {
+      const bestText = race.bestLapSec !== null ? `  •  BEST ${formatLapTime(race.bestLapSec)}` : '';
+      this.raceEl.textContent = `LAP ${race.lapNumber}  •  CP ${race.checkpointIndex}/${race.totalCheckpoints}  •  ${formatLapTime(race.lapTimeSec)}${bestText}`;
+    }
 
     const surfaceLabel =
       car.isSubmerged

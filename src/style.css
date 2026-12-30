@@ -118,6 +118,13 @@ canvas#game {
   font-weight: 700;
   letter-spacing: 0.06em;
   color: #e2e8f0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+#hud-surface {
+  min-width: 98px;
+  text-align: center;
 }
 
 .badge.muted {
@@ -637,13 +644,15 @@ kbd {
 
 .hud-center {
   position: absolute;
-  top: 18%;
+  bottom: 26px;
   left: 50%;
   transform: translateX(-50%);
+  max-width: min(540px, calc(100vw - 472px));
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
+  pointer-events: none;
 }
 
 .drift-banner,
@@ -663,11 +672,15 @@ kbd {
 }
 
 .toast {
-  font-size: 15px;
-  background: rgba(14, 165, 233, 0.88);
+  font-size: 14px;
+  background: rgba(14, 165, 233, 0.9);
   color: #ffffff;
   padding: 6px 14px;
   border-radius: 999px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.25;
 }
 
 .drift-banner.visible,
@@ -1293,4 +1306,70 @@ kbd {
 .btn-danger:hover {
   background: rgba(239, 68, 68, 0.22);
   color: #ffffff;
+}
+
+/* Responsive HUD layout for compact desktop viewports (e.g. 1280x800, 1024x768) */
+@media (max-width: 1180px) {
+  .hud-top-left {
+    top: 12px;
+    left: 12px;
+    max-width: calc(100vw - 264px);
+    gap: 6px;
+  }
+
+  .hud-top-right {
+    top: 12px;
+    right: 12px;
+    width: 236px;
+    padding: 8px 12px;
+  }
+
+  .badge {
+    padding: 3px 7px;
+    font-size: 10.5px;
+  }
+
+  #hud-surface {
+    min-width: 88px;
+  }
+
+  .mission-panel {
+    width: min(344px, 100%);
+    padding: 9px 12px;
+  }
+
+  .police-panel {
+    width: min(300px, 100%);
+  }
+
+  .hud-center {
+    bottom: 20px;
+    max-width: min(480px, calc(100vw - 424px));
+  }
+
+  .pursuit-banner {
+    font-size: 22px;
+    padding: 5px 16px;
+  }
+
+  .drift-banner {
+    font-size: 22px;
+  }
+
+  .toast {
+    font-size: 13px;
+    padding: 5px 12px;
+  }
+
+  .hud-bottom-left {
+    left: 14px;
+    bottom: 14px;
+  }
+
+  .hud-bottom-right {
+    right: 14px;
+    bottom: 14px;
+    width: 206px;
+    padding: 12px 14px;
+  }
 }

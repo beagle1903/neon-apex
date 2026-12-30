@@ -109,4 +109,38 @@ describe('AmbientLifeSystem — Smarter Traffic, Horns & Highways (T-09/T-10/T-1
 
     expect(checkedCurvedHighwayCars).toBeGreaterThan(10);
   });
+
+  it('awards high-speed Near-Miss passes above 110 km/h with per-vehicle cooldown and blocks low-speed or impact farming (#48)', () => {
+    const ambient = new AmbientLifeSystem();
+    const snap = ambient.getActiveTrafficSnapshot();
+    const target = snap.find((c) => c.route === 'city' && c.axis === 'z' && c.kind !== 'bus')!;
+    expect(target).toBeDefined();
+
+    // 1. Passing closely below 110 km/h (~80 km/h = 22.2 m/s) must NOT award a near-miss
+    const slowPos = new THREE.Vector3(target.x + 4.1, target.y + 0.8, target.z);
+    const slowVel = new THREE.Vector3(0, 0, -22);
+    const slowRes = ambient.update(0.016, 1.0, slowPos, slowVel);
+    expect(slowRes.nearMissCount).toBe(0);
+
+    // 2. Passing closely at high speed (~144 km/h = 40 m/s) without colliding awards 1 near-miss
+    const afterSlow = ambient.getActiveTrafficSnapshot().find((c) => c.route === 'city' && c.axis === 'z' && c.kind !== 'bus')!;
+    const fastPos = new THREE.Vector3(afterSlow.x + 4.1, afterSlow.y + 0.8, afterSlow.z);
+    const fastVel = new THREE.Vector3(0, 0, -40);
+    const fastRes = ambient.update(0.016, 1.02, fastPos, fastVel);
+    expect(fastRes.bumpImpact).toBe(0);
+    expect(fastRes.nearMissCount).toBe(1);
+
+    // 3. Immediate subsequent frames next to the same car must NOT re-trigger due to cooldown protection
+    const repeatRes = ambient.update(0.016, 1.04, fastPos, fastVel);
+    expect(repeatRes.nearMissCount).toBe(0);
+
+    // 4. Colliding directly with a different vehicle must NOT award a near-miss
+    const other = ambient
+      .getActiveTrafficSnapshot()
+      .find((c) => c.route === 'city' && c.axis === 'x' && c.kind !== 'bus')!;
+    const hitPos = new THREE.Vector3(other.x + 1.5, other.y + 0.8, other.z);
+    const hitRes = ambient.update(0.016, 2.0, hitPos, new THREE.Vector3(-40, 0, 0));
+    expect(hitRes.bumpImpact).toBeGreaterThan(0);
+    expect(hitRes.nearMissCount).toBe(0);
+  });
 });

@@ -24,6 +24,7 @@ export interface TrafficUpdateResult {
   hornTriggered: boolean;
   hornIsHeavy: boolean;
   hornIntensity: number;
+  nearMissCount: number;
 }
 
 export interface TrafficCarDebug {
@@ -68,6 +69,7 @@ interface TrafficCar {
   maxBound: number;
   braking: boolean;
   hornCooldown: number;
+  nearMissCooldown: number;
 }
 
 interface Sailboat {
@@ -103,6 +105,7 @@ export class AmbientLifeSystem {
   private readonly activeTrafficPoints: TrafficPoint[] = [];
   private activeTrafficCount = 0;
   private globalHornCooldown = 0;
+  private globalNearMissCooldown = 0;
 
   private readonly boats: Sailboat[] = [];
   private readonly clouds: Cloud[] = [];
@@ -337,6 +340,7 @@ export class AmbientLifeSystem {
       maxBound,
       braking: false,
       hornCooldown: 0,
+      nearMissCooldown: 0,
     };
 
     this.syncVehiclePose(car);
@@ -406,7 +410,7 @@ export class AmbientLifeSystem {
         for (let k = 0; k < countPerDir; k++) {
           const z = minZ + ((k + 0.14) / countPerDir) * span;
           // Keep Bridge (2) & Alps (3) fast-travel landing pads clear at startup
-          if (Math.abs(z - -492) < 28 || Math.abs(z - -965) < 28) continue;
+          if ((z > -530 && z < -468) || Math.abs(z - -965) < 28) continue;
           alpineCars.push(
             this.createVehicleRecord(
               idx++,
@@ -722,10 +726,13 @@ export class AmbientLifeSystem {
     let hornTriggered = false;
     let hornIsHeavy = false;
     let hornIntensity = 0;
+    let nearMissCount = 0;
     let tailColorDirty = false;
 
     this.globalHornCooldown = Math.max(0, this.globalHornCooldown - dt);
+    this.globalNearMissCooldown = Math.max(0, this.globalNearMissCooldown - dt);
     const playerSpeed = Math.hypot(playerVel.x, playerVel.z);
+    const nearMissMinSpeed = 110 / 3.6; // > 110 km/h
     const activeCount = this.activeTrafficCount;
     const pitch = CITY_CONFIG.BLOCK_PITCH;
     const stopOffset = TRAFFIC_LIGHT_CONFIG.STOP_LINE_OFFSET;
@@ -734,6 +741,9 @@ export class AmbientLifeSystem {
       const car = this.traffic[i];
       if (car.hornCooldown > 0) {
         car.hornCooldown = Math.max(0, car.hornCooldown - dt);
+      }
+      if (car.nearMissCooldown > 0) {
+        car.nearMissCooldown = Math.max(0, car.nearMissCooldown - dt);
       }
 
       let targetSpeed = car.cruiseSpeed;
@@ -882,7 +892,10 @@ export class AmbientLifeSystem {
       const cdz = playerPos.z - car.z;
       const cdy = Math.abs(playerPos.y - (car.y + 0.8));
       const cdist2 = cdx * cdx + cdz * cdz;
+      let collidedThisCar = false;
       if (cdy < 2.6 && cdist2 < minDist * minDist && cdist2 > 0.001) {
+        collidedThisCar = true;
+        car.nearMissCooldown = 4.5;
         const dist = Math.sqrt(cdist2);
         const nx = cdx / dist;
         const nz = cdz / dist;
@@ -897,6 +910,23 @@ export class AmbientLifeSystem {
           playerVel.z -= 1.3 * vn * nz;
           playerVel.multiplyScalar(0.84);
         }
+      }
+
+      // 6b. High-speed Near-Miss reward detection (>110 km/h close pass without impact)
+      const nearMissRadius = car.kind === 'bus' ? 6.5 : 5.4;
+      if (
+        !collidedThisCar &&
+        cdy < 2.8 &&
+        playerSpeed > nearMissMinSpeed &&
+        cdist2 >= minDist * minDist &&
+        cdist2 < nearMissRadius * nearMissRadius &&
+        car.nearMissCooldown <= 0 &&
+        this.globalNearMissCooldown <= 0
+      ) {
+        nearMissCount += 1;
+        // Longer per-vehicle cooldown when passing stopped traffic to prevent farming
+        car.nearMissCooldown = car.currentSpeed < 2.0 ? 6.0 : 4.0;
+        this.globalNearMissCooldown = 0.65;
       }
 
       this.writeTrafficTransform(i, car);
@@ -934,6 +964,7 @@ export class AmbientLifeSystem {
       hornTriggered,
       hornIsHeavy,
       hornIntensity,
+      nearMissCount,
     };
   }
 

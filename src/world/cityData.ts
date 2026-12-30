@@ -131,6 +131,26 @@ export function getBridgeHeight(x: number, z: number): number | null {
   return CITY_CONFIG.GROUND_Y + arch * (CITY_CONFIG.BRIDGE_PEAK_Y - CITY_CONFIG.GROUND_Y);
 }
 
+export const HARBOR_PIER_BOUNDS = {
+  minX: -163,
+  maxX: -147,
+  minZ: -586,
+  maxZ: -494,
+  deckY: CITY_CONFIG.WATER_Y + 3.8,
+} as const;
+
+export function getHarborPierHeight(x: number, z: number): number | null {
+  if (
+    x < HARBOR_PIER_BOUNDS.minX ||
+    x > HARBOR_PIER_BOUNDS.maxX ||
+    z < HARBOR_PIER_BOUNDS.minZ ||
+    z > HARBOR_PIER_BOUNDS.maxZ
+  ) {
+    return null;
+  }
+  return HARBOR_PIER_BOUNDS.deckY;
+}
+
 export interface CityRoadSample {
   isRoad: boolean;
   isSidewalk: boolean;
@@ -289,12 +309,21 @@ export function getBlockBuildings(bx: number, bz: number): BuildingBox[] {
   return buildings;
 }
 
-// Static colliders for major landmarks (Apex Spire podium, bridge towers, Ferris wheel base)
+// Static colliders for major landmarks (Apex Spire podium, bridge towers, Ferris wheel base, gantries, start/finish arch)
 export interface BoxCollider {
   minX: number;
   maxX: number;
   minZ: number;
   maxZ: number;
+  maxY: number;
+}
+
+export interface CylinderCollider {
+  id: string;
+  x: number;
+  z: number;
+  radius: number;
+  baseY: number;
   maxY: number;
 }
 
@@ -308,6 +337,35 @@ export const LANDMARK_COLLIDERS: BoxCollider[] = [
   { minX: 11.8, maxX: 16.5, minZ: -826, maxZ: -814, maxY: 110 },
   // Waterfront Ferris Wheel base at x = 190, z = -496
   { minX: 176, maxX: 204, minZ: -506, maxZ: -486, maxY: 80 },
+  // Highway Gantry steel legs at z = -478 and z = 392 (x = +/-12.2, outside 22m roadway)
+  { minX: -12.85, maxX: -11.55, minZ: -478.65, maxZ: -477.35, maxY: CITY_CONFIG.GROUND_Y + 10.6 },
+  { minX: 11.55, maxX: 12.85, minZ: -478.65, maxZ: -477.35, maxY: CITY_CONFIG.GROUND_Y + 10.6 },
+  { minX: -12.85, maxX: -11.55, minZ: 391.35, maxZ: 392.65, maxY: CITY_CONFIG.GROUND_Y + 10.6 },
+  { minX: 11.55, maxX: 12.85, minZ: 391.35, maxZ: 392.65, maxY: CITY_CONFIG.GROUND_Y + 10.6 },
+  // City Circuit Start/Finish Arch pillars at (x = +/-11.4, z = 0)
+  { minX: -12.1, maxX: -10.7, minZ: -0.7, maxZ: 0.7, maxY: CITY_CONFIG.GROUND_Y + 11.5 },
+  { minX: 10.7, maxX: 12.1, minZ: -0.7, maxZ: 0.7, maxY: CITY_CONFIG.GROUND_Y + 11.5 },
+];
+
+export const LANDMARK_CYLINDER_COLLIDERS: readonly CylinderCollider[] = [
+  // Central Park Stone Fountain at (0, 160), outer stone rim radius ~7.25m
+  {
+    id: 'central-park-fountain',
+    x: 0,
+    z: 160,
+    radius: 7.25,
+    baseY: CITY_CONFIG.GROUND_Y - 1.5,
+    maxY: CITY_CONFIG.GROUND_Y + 9,
+  },
+  // Harbor Coastal Lighthouse at the tip of the wooden pier (-155, -580)
+  {
+    id: 'harbor-lighthouse',
+    x: -155,
+    z: -580,
+    radius: 4.35,
+    baseY: CITY_CONFIG.WATER_Y,
+    maxY: CITY_CONFIG.WATER_Y + 36,
+  },
 ];
 
 const nearbyColliderBuffer: BoxCollider[] = [];

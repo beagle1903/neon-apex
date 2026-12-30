@@ -786,4 +786,174 @@ export class EngineAudio {
       osc.stop(t0 + 0.4);
     });
   }
+
+  playBoostEngage(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+
+    // 1. Nitrous ignition whoosh (bandpass noise sweeping upward)
+    const dur = 0.32;
+    const len = Math.floor(this.ctx.sampleRate * dur);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const t = i / len;
+      const env = Math.min(1, t / 0.12) * Math.exp(-t * 3.4);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(380, now);
+    filter.frequency.exponentialRampToValueAtTime(2400, now + 0.18);
+    filter.frequency.exponentialRampToValueAtTime(920, now + dur);
+    filter.Q.value = 1.8;
+
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.32, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    src.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(this.masterGain);
+    src.start(now);
+
+    // 2. Rising turbine spool whine
+    const osc = this.ctx.createOscillator();
+    const oGain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(420, now);
+    osc.frequency.exponentialRampToValueAtTime(1480, now + 0.24);
+    oGain.gain.setValueAtTime(0.001, now);
+    oGain.gain.linearRampToValueAtTime(0.11, now + 0.04);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    osc.connect(oGain);
+    oGain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.3);
+  }
+
+  playGearShift(newGear = 2): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+    const clampedGear = Math.max(2, Math.min(5, newGear));
+
+    // Brief momentary engine torque dip for authentic gear-change feel
+    if (this.engineGain && this.osc1) {
+      const curGain = this.engineGain.gain.value;
+      this.engineGain.gain.setValueAtTime(Math.max(0.05, curGain * 0.55), now);
+      this.engineGain.gain.setTargetAtTime(Math.max(0.14, curGain), now + 0.045, 0.04);
+    }
+
+    // Crisp turbo blow-off flutter burst
+    const dur = 0.13;
+    const len = Math.floor(this.ctx.sampleRate * dur);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const t = i / len;
+      const flutter = 0.65 + 0.35 * Math.sin(t * Math.PI * 6);
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-t * 4.2) * flutter;
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(2200 + clampedGear * 160, now);
+    filter.frequency.exponentialRampToValueAtTime(980, now + dur);
+    filter.Q.value = 4.2;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(now);
+
+    // Subtle mechanical shift thump
+    const thump = this.ctx.createOscillator();
+    const tGain = this.ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(165, now);
+    thump.frequency.exponentialRampToValueAtTime(75, now + 0.065);
+    tGain.gain.setValueAtTime(0.11, now);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+    thump.connect(tGain);
+    tGain.connect(this.masterGain);
+    thump.start(now);
+    thump.stop(now + 0.08);
+  }
+
+  playCountdownTick(secondsLeft: number): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+    const isCritical = secondsLeft <= 3;
+    const freq = secondsLeft <= 1 ? 1318.51 : isCritical ? 1046.5 : 880;
+
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = isCritical ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(freq, now);
+    gain.gain.setValueAtTime(isCritical ? 0.16 : 0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.095);
+  }
+
+  playNearMiss(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+
+    // Air-shear pass whoosh
+    const dur = 0.19;
+    const len = Math.floor(this.ctx.sampleRate * dur);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const t = i / len;
+      const env = Math.sin(t * Math.PI);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(620, now);
+    filter.frequency.exponentialRampToValueAtTime(1850, now + dur * 0.45);
+    filter.frequency.exponentialRampToValueAtTime(480, now + dur);
+    filter.Q.value = 1.6;
+
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.18, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(this.masterGain);
+    src.start(now);
+
+    // Subtle crisp reward chime
+    const notes = [880, 1318.51];
+    notes.forEach((f, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      const t0 = now + idx * 0.04;
+      osc.frequency.setValueAtTime(f, t0);
+      g.gain.setValueAtTime(0.11, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.14);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.16);
+    });
+  }
 }

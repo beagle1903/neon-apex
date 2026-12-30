@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { ChaseCamera } from './chaseCamera';
 import { CarPhysics } from '../vehicle/carPhysics';
+import { getBlockBuildings } from '../world/cityData';
 
 describe('ChaseCamera', () => {
   it('cycles through all four camera modes in order', () => {
@@ -73,5 +74,55 @@ describe('ChaseCamera', () => {
     chaseCam.update(camera, car, 0.016);
     chaseCam.update(camera, car, 0.016);
     expect(projSpy).not.toHaveBeenCalled();
+  });
+
+  it('pulls CHASE, FAR, and SHOWCASE cameras clear of skyscraper facades to prevent building occlusion (#46)', () => {
+    const buildings = getBlockBuildings(0, -1);
+    expect(buildings.length).toBeGreaterThan(0);
+    // Pick the westernmost building in block (0, -1) facing the x=0 avenue
+    const tower = buildings.reduce((best, b) => (b.minX < best.minX ? b : best), buildings[0]);
+
+    const camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.25, 1900);
+    const car = new CarPhysics();
+
+    // Place the car adjacent to the building's west facade facing west (-X), so the camera behind it (+X) would land inside the tower
+    car.teleportTo(tower.minX - 2.6, tower.z, Math.PI / 2);
+
+    for (const mode of ['chase', 'far'] as const) {
+      const chaseCam = new ChaseCamera();
+      chaseCam.mode = mode;
+      chaseCam.snap(camera, car);
+
+      // Camera must stay strictly outside the building's west face (never clipping inside the tower AABB)
+      const insideTower =
+        camera.position.x > tower.minX &&
+        camera.position.x < tower.maxX &&
+        camera.position.z > tower.minZ &&
+        camera.position.z < tower.maxZ &&
+        camera.position.y < tower.maxY;
+      expect(insideTower).toBe(false);
+      expect(camera.position.x).toBeLessThanOrEqual(tower.minX - 0.35);
+
+      // Smooth update frames must also remain clear of the facade
+      for (let i = 0; i < 10; i++) {
+        chaseCam.update(camera, car, 0.016);
+        expect(camera.position.x).toBeLessThanOrEqual(tower.minX - 0.35);
+      }
+    }
+
+    // Showcase orbit around the car adjacent to the tower must never enter the building interior across a full 360-degree sweep
+    const showcaseCam = new ChaseCamera();
+    showcaseCam.mode = 'showcase';
+    showcaseCam.snap(camera, car);
+    for (let i = 0; i < 40; i++) {
+      showcaseCam.update(camera, car, 0.35);
+      const inside =
+        camera.position.x > tower.minX &&
+        camera.position.x < tower.maxX &&
+        camera.position.z > tower.minZ &&
+        camera.position.z < tower.maxZ &&
+        camera.position.y < tower.maxY;
+      expect(inside).toBe(false);
+    }
   });
 });
