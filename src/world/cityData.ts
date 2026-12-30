@@ -90,6 +90,28 @@ export function isInCityBounds(x: number, z: number): boolean {
   );
 }
 
+/**
+ * True on the full roadway footprint of the 4 city perimeter avenues
+ * (including the outer half-width extending `ROAD_WIDTH / 2` outside MIN/MAX bounds).
+ */
+export function isOnCityPerimeterRoad(x: number, z: number): boolean {
+  const halfRoad = CITY_CONFIG.ROAD_WIDTH * 0.5;
+  if (
+    x < CITY_CONFIG.MIN_X - halfRoad ||
+    x > CITY_CONFIG.MAX_X + halfRoad ||
+    z < CITY_CONFIG.MIN_Z - halfRoad ||
+    z > CITY_CONFIG.MAX_Z + halfRoad
+  ) {
+    return false;
+  }
+  return (
+    Math.abs(x - CITY_CONFIG.MIN_X) <= halfRoad ||
+    Math.abs(x - CITY_CONFIG.MAX_X) <= halfRoad ||
+    Math.abs(z - CITY_CONFIG.MIN_Z) <= halfRoad ||
+    Math.abs(z - CITY_CONFIG.MAX_Z) <= halfRoad
+  );
+}
+
 export function isInBayWater(x: number, z: number): boolean {
   return z < CITY_CONFIG.BAY_START_Z && z > CITY_CONFIG.BAY_END_Z && Math.abs(x) < 1200;
 }

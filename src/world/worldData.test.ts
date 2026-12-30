@@ -53,4 +53,20 @@ describe('worldData.sampleSurface', () => {
       }
     }
   });
+
+  it('flattens terrain and classifies outer lanes of all 4 city perimeter avenues as road', () => {
+    const perimeterSpots: Array<[number, number]> = [
+      [483, 120], // East avenue outer lane
+      [485, -120], // East avenue outer lane near hills
+      [490, 405], // SE corner intersection outer corner
+      [-485, 120], // West avenue outer lane
+      [120, 405], // South avenue outer lane
+      [120, -485], // North waterfront avenue outer lane
+    ];
+    for (const [x, z] of perimeterSpots) {
+      const sample = sampleSurface(x, z);
+      expect(sample.surface).toBe('road');
+      expect(sample.height).toBeCloseTo(CITY_CONFIG.GROUND_Y, 4);
+    }
+  });
 });

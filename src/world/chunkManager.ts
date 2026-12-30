@@ -20,6 +20,7 @@ import {
   getBlockBuildings,
   isCentralParkBlock,
   isInCityBounds,
+  isOnCityPerimeterRoad,
   sampleCityGrid,
 } from './cityData';
 import { FacadeMaterialSet, createBuildingFacadeMaterials } from './windowTexture';
@@ -1020,6 +1021,8 @@ export class ChunkManager {
             color.setHex(0x64748b);
           }
         }
+      } else if (isOnCityPerimeterRoad(wx, wz)) {
+        color.setHex(0x232933);
       } else {
         const roadDist = Math.abs(getRoadSignedDistance(wx, wz));
         const biome = getBiomeValue(wx, wz);
@@ -1507,7 +1510,14 @@ export class ChunkManager {
     for (let i = 0; i < 30; i++) {
       const wx = originX + rng() * size;
       const wz = originZ + rng() * size;
-      if (isInCityBounds(wx, wz)) continue;
+      if (
+        wx >= CITY_CONFIG.MIN_X - 18 &&
+        wx <= CITY_CONFIG.MAX_X + 18 &&
+        wz >= CITY_CONFIG.MIN_Z - 18 &&
+        wz <= CITY_CONFIG.MAX_Z + 18
+      ) {
+        continue;
+      }
 
       const wy = getTerrainHeight(wx, wz);
       if (wy < CITY_CONFIG.WATER_Y + 1.2) continue;
@@ -1642,6 +1652,11 @@ export class ChunkManager {
     const chunkZ0 = originZ;
     const chunkZ1 = originZ + size;
 
+    const halfCityRoad = CITY_CONFIG.ROAD_WIDTH * 0.5;
+    const northGatewayZ = CITY_CONFIG.MIN_Z - halfCityRoad; // -491 (outer edge of z=-480 intersection)
+    const southGatewayZ = CITY_CONFIG.MAX_Z + halfCityRoad; // 411 (outer edge of z=400 intersection)
+    const westGatewayX = CITY_CONFIG.MIN_X - halfCityRoad; // -491 (outer edge of x=-480 intersection)
+
     if (chunkZ0 < CITY_CONFIG.BRIDGE_END_Z) {
       nsIntervals.push({
         zStart: chunkZ0,
@@ -1649,16 +1664,16 @@ export class ChunkManager {
         isBridgeApproach: false,
       });
     }
-    if (chunkZ1 > CITY_CONFIG.BRIDGE_START_Z && chunkZ0 < CITY_CONFIG.MIN_Z) {
+    if (chunkZ1 > CITY_CONFIG.BRIDGE_START_Z && chunkZ0 < northGatewayZ) {
       const s = Math.max(chunkZ0, CITY_CONFIG.BRIDGE_START_Z);
-      const e = Math.min(chunkZ1, CITY_CONFIG.MIN_Z);
+      const e = Math.min(chunkZ1, northGatewayZ);
       if (e - s > 0.5) {
         nsIntervals.push({ zStart: s, zEnd: e, isBridgeApproach: true });
       }
     }
-    if (chunkZ1 > CITY_CONFIG.MAX_Z) {
+    if (chunkZ1 > southGatewayZ) {
       nsIntervals.push({
-        zStart: Math.max(chunkZ0, CITY_CONFIG.MAX_Z),
+        zStart: Math.max(chunkZ0, southGatewayZ),
         zEnd: chunkZ1,
         isBridgeApproach: false,
       });
@@ -1670,7 +1685,7 @@ export class ChunkManager {
       if (ownerCx !== cx) continue;
 
       if (seg.isBridgeApproach) {
-        // Seamless 4-lane avenue approach linking city waterfront (z=-480) directly into Golden Bay Bridge (z=-500)
+        // Seamless 4-lane avenue approach linking city waterfront (z=-491) directly into Golden Bay Bridge (z=-500)
         const approachMesh = this.buildBridgeApproachRibbon(seg.zStart, seg.zEnd);
         group.add(approachMesh);
       } else {
@@ -1679,12 +1694,12 @@ export class ChunkManager {
       }
     }
 
-    // 2. East-West Red-Rock Canyon highway (x <= CITY_CONFIG.MIN_X)
+    // 2. East-West Red-Rock Canyon highway (x <= westGatewayX)
     const chunkX0 = originX;
     const chunkX1 = originX + size;
-    if (chunkX0 < CITY_CONFIG.MIN_X) {
+    if (chunkX0 < westGatewayX) {
       const xStart = chunkX0;
-      const xEnd = Math.min(chunkX1, CITY_CONFIG.MIN_X);
+      const xEnd = Math.min(chunkX1, westGatewayX);
       if (xEnd - xStart > 0.5) {
         const xMid = (xStart + xEnd) * 0.5;
         const ownerCz = Math.floor(getCanyonRoadCenterZ(xMid) / size);
@@ -1748,12 +1763,13 @@ export class ChunkManager {
       const rz = -dxdz * invLen;
 
       // Smoothly flare road width where highway meets Golden Bay Bridge (-940) or South City Gate (400)
+      const southGatewayZ = CITY_CONFIG.MAX_Z + CITY_CONFIG.ROAD_WIDTH * 0.5;
       let halfW: number = WORLD_CONFIG.ROAD_HALF_WIDTH;
       if (z <= CITY_CONFIG.BRIDGE_END_Z && z > CITY_CONFIG.BRIDGE_END_Z - 36) {
         const blend = 1 - smoothstep(0, 36, CITY_CONFIG.BRIDGE_END_Z - z);
         halfW = WORLD_CONFIG.ROAD_HALF_WIDTH + (CITY_CONFIG.BRIDGE_HALF_WIDTH - WORLD_CONFIG.ROAD_HALF_WIDTH) * blend;
-      } else if (z >= CITY_CONFIG.MAX_Z && z < CITY_CONFIG.MAX_Z + 36) {
-        const blend = 1 - smoothstep(0, 36, z - CITY_CONFIG.MAX_Z);
+      } else if (z >= southGatewayZ && z < southGatewayZ + 36) {
+        const blend = 1 - smoothstep(0, 36, z - southGatewayZ);
         halfW = WORLD_CONFIG.ROAD_HALF_WIDTH + (CITY_CONFIG.ROAD_WIDTH * 0.5 - WORLD_CONFIG.ROAD_HALF_WIDTH) * blend;
       }
 
@@ -1808,10 +1824,11 @@ export class ChunkManager {
       const rx = dzdx * invLen;
       const rz = -invLen;
 
-      // Smoothly flare into city west avenue width at x = -480
+      // Smoothly flare into city west avenue width at x = -491
+      const westGatewayX = CITY_CONFIG.MIN_X - CITY_CONFIG.ROAD_WIDTH * 0.5;
       let halfW: number = WORLD_CONFIG.ROAD_HALF_WIDTH;
-      if (x <= CITY_CONFIG.MIN_X && x > CITY_CONFIG.MIN_X - 36) {
-        const blend = 1 - smoothstep(0, 36, CITY_CONFIG.MIN_X - x);
+      if (x <= westGatewayX && x > westGatewayX - 36) {
+        const blend = 1 - smoothstep(0, 36, westGatewayX - x);
         halfW = WORLD_CONFIG.ROAD_HALF_WIDTH + (CITY_CONFIG.ROAD_WIDTH * 0.5 - WORLD_CONFIG.ROAD_HALF_WIDTH) * blend;
       }
 
