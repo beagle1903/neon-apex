@@ -49,12 +49,12 @@ describe('CarPhysics — Water Hazard (#1)', () => {
   it('always recovers onto a dry road from pond, sea, city, and wilderness', () => {
     const car = new CarPhysics();
     const spots: Array<[number, number]> = [
-      [0, 160],      // Central Park pond center
-      [15, 165],     // Central Park pond edge
-      [220, -680],   // Coastal Bay east
-      [-260, -540],  // Coastal Bay near harbor
-      [120, -890],   // Coastal Bay near north shore
-      [-580, -180],  // Red-Rock Canyon off-road
+      [0, 160], // Central Park pond center
+      [15, 165], // Central Park pond edge
+      [220, -680], // Coastal Bay east
+      [-260, -540], // Coastal Bay near harbor
+      [120, -890], // Coastal Bay near north shore
+      [-580, -180], // Red-Rock Canyon off-road
     ];
 
     for (const [x, z] of spots) {
@@ -130,7 +130,12 @@ describe('CarPhysics — Wet-Road & Snow Handling Modifiers (T-07)', () => {
       car.velocity.set(0, 0, -32);
       let maxSlip = 0;
       for (let i = 0; i < 24; i++) {
-        car.update(0.025, { throttle: 0.5, steer: 0.85, handbrake: false, boost: false }, [], weather);
+        car.update(
+          0.025,
+          { throttle: 0.5, steer: 0.85, handbrake: false, boost: false },
+          [],
+          weather
+        );
         maxSlip = Math.max(maxSlip, Math.abs(car.lateralSpeed));
       }
       return maxSlip;
@@ -149,12 +154,10 @@ describe('CarPhysics — Wet-Road & Snow Handling Modifiers (T-07)', () => {
     highwayCar.velocity.set(0, 0, -43);
     for (let i = 0; i < 40; i++) {
       const steer = i < 15 ? 0.25 : 0;
-      highwayCar.update(
-        0.025,
-        { throttle: 0.8, steer, handbrake: false, boost: false },
-        [],
-        { wetness: 1, snowFactor: 0 }
-      );
+      highwayCar.update(0.025, { throttle: 0.8, steer, handbrake: false, boost: false }, [], {
+        wetness: 1,
+        snowFactor: 0,
+      });
     }
     expect(highwayCar.forwardSpeed).toBeGreaterThan(35);
     expect(Math.abs(highwayCar.lateralSpeed)).toBeLessThan(3.0);
@@ -259,9 +262,9 @@ describe('CarPhysics — Urban/Harbor Landmark Colliders & Bridge Approach Guard
       car.velocity.set(0, 0, -24);
       const ev = car.update(0.05, IDLE_CONTROLS);
       expect(ev.wallImpact).toBeGreaterThan(0.3);
-      expect(Math.hypot(car.position.x - fountain.x, car.position.z - fountain.z)).toBeGreaterThanOrEqual(
-        fountain.radius + 1.55
-      );
+      expect(
+        Math.hypot(car.position.x - fountain.x, car.position.z - fountain.z)
+      ).toBeGreaterThanOrEqual(fountain.radius + 1.55);
     }
 
     // 2. Harbor Wooden Pier is drivable and Coastal Lighthouse blocks solidly
@@ -274,9 +277,9 @@ describe('CarPhysics — Urban/Harbor Landmark Colliders & Bridge Approach Guard
       const ev = car.update(0.05, IDLE_CONTROLS);
       expect(car.isSubmerged).toBe(false);
       expect(ev.wallImpact).toBeGreaterThan(0.3);
-      expect(Math.hypot(car.position.x - lighthouse.x, car.position.z - lighthouse.z)).toBeGreaterThanOrEqual(
-        lighthouse.radius + 1.55
-      );
+      expect(
+        Math.hypot(car.position.x - lighthouse.x, car.position.z - lighthouse.z)
+      ).toBeGreaterThanOrEqual(lighthouse.radius + 1.55);
     }
 
     // 3. Highway Gantry steel leg at (12.2, -478)

@@ -1,6 +1,11 @@
 import * as THREE from 'three';
-import { Input } from '../engine/input';
-import { getCanyonRoadCenterZ, getCanyonRoadYaw, getRoadCenterX, getRoadYaw } from '../world/worldData';
+import type { Input } from '../engine/input';
+import {
+  getCanyonRoadCenterZ,
+  getCanyonRoadYaw,
+  getRoadCenterX,
+  getRoadYaw,
+} from '../world/worldData';
 import { ChunkManager } from '../world/chunkManager';
 import { SkySystem } from '../world/sky';
 import { WeatherSystem } from '../world/weather';
@@ -22,12 +27,12 @@ import { SettingsMenu } from '../ui/settingsMenu';
 import { MissionMenu } from '../ui/missionMenu';
 import { CircuitRaceController } from './circuitRace';
 import {
-  CargoImpactSource,
-  MissionDefinition,
-  MissionOutcome,
+  type CargoImpactSource,
+  type MissionDefinition,
+  type MissionOutcome,
   MissionSystem,
 } from './missions';
-import { DENSITY_MULTIPLIERS, GameSettings, SettingsStore } from './settings';
+import { DENSITY_MULTIPLIERS, type GameSettings, SettingsStore } from './settings';
 
 export class DrivingGame {
   private readonly renderer: THREE.WebGLRenderer;
@@ -86,7 +91,12 @@ export class DrivingGame {
     this.renderer.toneMappingExposure = 1.15;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.25, 1900);
+    this.camera = new THREE.PerspectiveCamera(
+      62,
+      window.innerWidth / window.innerHeight,
+      0.25,
+      1900
+    );
 
     this.sky = new SkySystem(this.scene, this.renderer);
     this.weather = new WeatherSystem();
@@ -368,9 +378,7 @@ export class DrivingGame {
     if (this.input.wasPressed('KeyP')) {
       const nextEnabled = !this.settingsStore.get().policeEnabled;
       this.settingsStore.update({ policeEnabled: nextEnabled });
-      this.hud.showToast(
-        nextEnabled ? 'POLICE CHASES: ON' : 'POLICE CHASES: OFF — HEAT CLEARED'
-      );
+      this.hud.showToast(nextEnabled ? 'POLICE CHASES: ON' : 'POLICE CHASES: OFF — HEAT CLEARED');
     }
     if (this.input.wasPressed('KeyX')) {
       const cancelled = this.missions.cancelMission();
@@ -378,9 +386,7 @@ export class DrivingGame {
         this.hud.showToast(`MISSION CANCELLED — PRESS X TO RETRY OR J FOR MISSIONS`);
       } else {
         const lastId = this.missions.getLastMissionId();
-        const lastMission = lastId
-          ? this.missions.getCatalog().find((m) => m.id === lastId)
-          : null;
+        const lastMission = lastId ? this.missions.getCatalog().find((m) => m.id === lastId) : null;
         if (lastMission) {
           this.launchMissionFromMenu(lastMission);
         } else {
@@ -409,15 +415,10 @@ export class DrivingGame {
       this.carPhysics.position.z
     );
     const currentWeather = this.weather.getAtmosphere();
-    const events = this.carPhysics.update(
-      dt,
-      { throttle, steer, handbrake, boost },
-      nearbyProps,
-      {
-        wetness: currentWeather.wetness,
-        snowFactor: currentWeather.snowFactor,
-      }
-    );
+    const events = this.carPhysics.update(dt, { throttle, steer, handbrake, boost }, nearbyProps, {
+      wetness: currentWeather.wetness,
+      snowFactor: currentWeather.snowFactor,
+    });
 
     // Water submersion splash, audio & roadside recovery countdown
     if (events.submergedTriggered) {
@@ -478,7 +479,10 @@ export class DrivingGame {
     ) {
       const nearMissPoints = trafficResult.nearMissCount * 100;
       this.carPhysics.totalScore += nearMissPoints;
-      this.carPhysics.boost = Math.min(100, this.carPhysics.boost + 10 * trafficResult.nearMissCount);
+      this.carPhysics.boost = Math.min(
+        100,
+        this.carPhysics.boost + 10 * trafficResult.nearMissCount
+      );
       this.audio.playNearMiss();
       this.hud.showToast(
         trafficResult.nearMissCount > 1
@@ -739,11 +743,7 @@ export class DrivingGame {
     if (weatherEvents.thunderIntensity > 0) {
       this.audio.playThunder(weatherEvents.thunderIntensity);
     }
-    if (
-      weatherEvents.effectiveStateChanged &&
-      !teleportedThisFrame &&
-      !weatherCycledThisFrame
-    ) {
+    if (weatherEvents.effectiveStateChanged && !teleportedThisFrame && !weatherCycledThisFrame) {
       this.hud.showToast(`WEATHER: ${this.weather.getToastLabel()}`);
     }
     const activeWeather = this.weather.getAtmosphere();
@@ -775,7 +775,10 @@ export class DrivingGame {
       !missionActive
     );
     this.sky.update(dt, this.carPhysics.position, activeWeather);
-    const lowVisLightFactor = Math.max(activeWeather.precipIntensity, activeWeather.fogFactor * 0.6);
+    const lowVisLightFactor = Math.max(
+      activeWeather.precipIntensity,
+      activeWeather.fogFactor * 0.6
+    );
     this.carMesh.sync(this.carPhysics, this.sky.nightFactor, this.elapsed, lowVisLightFactor, dt);
     this.particles.update(dt);
 
@@ -923,9 +926,7 @@ export class DrivingGame {
     const medalLabel = outcome.medal.toUpperCase();
     const bestSuffix = outcome.isNewBest ? ' ★ NEW BEST' : '';
     const cargoSuffix = outcome.fragile ? ` (${outcome.cargoIntegrity}% CARGO)` : '';
-    this.hud.showToast(
-      `${medalLabel} MEDAL! +${outcome.scoreAwarded}${cargoSuffix}${bestSuffix}`
-    );
+    this.hud.showToast(`${medalLabel} MEDAL! +${outcome.scoreAwarded}${cargoSuffix}${bestSuffix}`);
   }
 
   private handleMissionFailed(outcome: MissionOutcome): void {

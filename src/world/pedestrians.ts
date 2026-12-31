@@ -118,8 +118,8 @@ export class PedestrianSystem {
 
     const skinPalette = [0xf5d0b5, 0xe8b496, 0xc68b59, 0x8d5524, 0xf1c27d];
     const jacketPalette = [
-      0xe11d48, 0x2563eb, 0xf59e0b, 0x059669, 0x7c3aed,
-      0xf8fafc, 0x334155, 0x0ea5e9, 0xea580c, 0xec4899,
+      0xe11d48, 0x2563eb, 0xf59e0b, 0x059669, 0x7c3aed, 0xf8fafc, 0x334155, 0x0ea5e9, 0xea580c,
+      0xec4899,
     ];
     const pantsPalette = [0x1e293b, 0x334155, 0x1e3a5f, 0x475569, 0x3f3f46];
 
@@ -143,7 +143,10 @@ export class PedestrianSystem {
 
   setDensity(multiplier: number): void {
     const clamped = Math.max(0.15, Math.min(1, multiplier));
-    const nextCount = Math.max(8, Math.min(this.peds.length, Math.round(this.peds.length * clamped)));
+    const nextCount = Math.max(
+      8,
+      Math.min(this.peds.length, Math.round(this.peds.length * clamped))
+    );
     this.activeCount = nextCount;
     this.headMesh.count = nextCount;
     this.torsoMesh.count = nextCount;
@@ -177,7 +180,7 @@ export class PedestrianSystem {
       const dist2 = dx * dx + dz * dz;
       let targetDodge = 0;
       if (dist2 < 10 * 10) {
-        const pushSign = p.axis === 'z' ? (dx >= 0 ? 1 : -1) : (dz >= 0 ? 1 : -1);
+        const pushSign = p.axis === 'z' ? (dx >= 0 ? 1 : -1) : dz >= 0 ? 1 : -1;
         targetDodge = pushSign * 2.2;
       }
       p.dodgeOffset += (targetDodge - p.dodgeOffset) * Math.min(1, dt * 8);
@@ -195,13 +198,7 @@ export class PedestrianSystem {
       const wx = p.axis === 'z' ? p.x + p.dodgeOffset : p.x;
       const wz = p.axis === 'x' ? p.z + p.dodgeOffset : p.z;
       const yaw =
-        p.axis === 'z'
-          ? p.dir === 1
-            ? 0
-            : Math.PI
-          : p.dir === 1
-            ? Math.PI / 2
-            : -Math.PI / 2;
+        p.axis === 'z' ? (p.dir === 1 ? 0 : Math.PI) : p.dir === 1 ? Math.PI / 2 : -Math.PI / 2;
 
       const stride = Math.sin(time * p.speed * 4.2 + p.phase);
       const bob = Math.abs(stride) * 0.05;

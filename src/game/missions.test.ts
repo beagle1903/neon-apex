@@ -166,7 +166,11 @@ describe('MissionSystem', () => {
     expect(sys.getState()).toBe('idle');
 
     // Should NOT re-trigger immediately on the next frame while parked on start pad
-    const retriggerCheck = sys.update(0.1, 51, new THREE.Vector3(mission.startX, 4.7, mission.startZ));
+    const retriggerCheck = sys.update(
+      0.1,
+      51,
+      new THREE.Vector3(mission.startX, 4.7, mission.startZ)
+    );
     expect(retriggerCheck.started).toBeNull();
   });
 

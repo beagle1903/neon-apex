@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BuildingBox } from './cityData';
+import type { BuildingBox } from './cityData';
 
 export interface FacadeMaterialSet {
   materials: Record<BuildingBox['style'], THREE.MeshStandardMaterial>;

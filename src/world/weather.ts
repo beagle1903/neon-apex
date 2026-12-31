@@ -76,8 +76,8 @@ function getTargets(baseState: WeatherBaseState, effectiveState: WeatherState): 
         precipIntensity: 1.0,
         windStrength: 1.0,
       };
-    case 'clear':
     default:
+      // 'clear'
       return {
         wetness: 0,
         snowFactor: 0,
@@ -92,7 +92,7 @@ function getTargets(baseState: WeatherBaseState, effectiveState: WeatherState): 
 function wrapCoord(val: number, center: number, span: number): number {
   const half = span * 0.5;
   let rel = val - center;
-  rel = ((rel + half) % span + span) % span - half;
+  rel = ((((rel + half) % span) + span) % span) - half;
   return center + rel;
 }
 
@@ -508,7 +508,7 @@ export class WeatherSystem {
       (this.rainGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
       this.rainMat.opacity = Math.min(
         0.72,
-        (0.28 + rainAmount * 0.24 + nightFactor * 0.1 + this.lightningFlash * 0.25)
+        0.28 + rainAmount * 0.24 + nightFactor * 0.1 + this.lightningFlash * 0.25
       );
     } else {
       this.rainLines.visible = false;

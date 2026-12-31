@@ -1,18 +1,20 @@
 # Horizon Drift — Neo Metro City & Open World
 
+**[Play Live on GitHub Pages → https://beagle1903.github.io/neon-apex/](https://beagle1903.github.io/neon-apex/)**
+
 An open-world 3D arcade driving and drifting game built with **TypeScript**, **Three.js**, and **Vite**. Cruise through a living Neo Metro metropolis, race the 17-checkpoint City Circuit, boost across the Golden Bay Suspension Bridge at sunset, carve through Alpine mountain roads, and tear across Red-Rock Canyon.
 
 ## Screenshots
 
-| Neo Metro Downtown | Golden Bay Bridge (Sunset) |
-| :---: | :---: |
-| ![Neo Metro Downtown](screenshots/01-neo-metro-downtown.png) | ![Golden Bay Bridge at Sunset](screenshots/02-golden-bay-bridge.png) |
-| *Starting the 17-checkpoint City Circuit in Neo Metro Downtown* | *Turbo boosting across Golden Bay Suspension Bridge at dusk* |
+|                       Neo Metro Downtown                        |                      Golden Bay Bridge (Sunset)                      |
+| :-------------------------------------------------------------: | :------------------------------------------------------------------: |
+|  ![Neo Metro Downtown](screenshots/01-neo-metro-downtown.png)   | ![Golden Bay Bridge at Sunset](screenshots/02-golden-bay-bridge.png) |
+| _Starting the 17-checkpoint City Circuit in Neo Metro Downtown_ |     _Turbo boosting across Golden Bay Suspension Bridge at dusk_     |
 
-| Alpine Peaks Highway | Red-Rock Canyon |
-| :---: | :---: |
-| ![Alpine Peaks Highway](screenshots/03-alpine-peaks.png) | ![Red-Rock Canyon](screenshots/04-red-rock-canyon.png) |
-| *Cruising past mountain lakes and snow-capped Alpine peaks* | *Off-road high-speed desert run through Red-Rock Canyon* |
+|                    Alpine Peaks Highway                     |                     Red-Rock Canyon                      |
+| :---------------------------------------------------------: | :------------------------------------------------------: |
+|  ![Alpine Peaks Highway](screenshots/03-alpine-peaks.png)   |  ![Red-Rock Canyon](screenshots/04-red-rock-canyon.png)  |
+| _Cruising past mountain lakes and snow-capped Alpine peaks_ | _Off-road high-speed desert run through Red-Rock Canyon_ |
 
 ## Features
 
@@ -28,18 +30,23 @@ An open-world 3D arcade driving and drifting game built with **TypeScript**, **T
 
 ## Controls
 
-| Key | Action |
-| :--- | :--- |
-| `W` `A` `S` `D` / `↑` `↓` `←` `→` | Drive & Steer |
-| `Space` | Handbrake Drift |
-| `Shift` | Turbo Boost |
-| `1` / `2` / `3` / `4` | Fast-Travel: City / Bridge / Alps / Canyon |
-| `C` | Cycle Camera Mode |
-| `V` | Change Car Paint |
-| `T` | Cycle Time of Day |
-| `R` | Reset to Road & Repair |
-| `M` | Mute / Unmute Audio |
-| `H` | Toggle Controls Panel |
+| Key                               | Action                                     |
+| :-------------------------------- | :----------------------------------------- |
+| `W` `A` `S` `D` / `↑` `↓` `←` `→` | Drive & Steer                              |
+| `Space`                           | Handbrake Drift                            |
+| `Shift`                           | Turbo Boost                                |
+| `1` / `2` / `3` / `4`             | Fast-Travel: City / Bridge / Alps / Canyon |
+| `C`                               | Cycle Camera Mode                          |
+| `V`                               | Change Car Paint                           |
+| `T`                               | Cycle Time of Day                          |
+| `G`                               | Cycle Weather                              |
+| `J`                               | Missions & Deliveries Menu                 |
+| `X`                               | Cancel / Retry Active Mission              |
+| `P`                               | Toggle Police Chases                       |
+| `R`                               | Reset to Road & Repair                     |
+| `M`                               | Mute / Unmute Audio                        |
+| `H`                               | Toggle Controls Panel                      |
+| `Esc` / `O`                       | Pause & Settings                           |
 
 ## Getting Started
 
@@ -62,12 +69,17 @@ Open the local URL printed by Vite (default: `http://localhost:5173`) in your br
 
 ### Scripts
 
-| Command | Description |
-| :--- | :--- |
-| `npm run dev` | Start Vite development server with HMR |
-| `npm run build` | Type-check with TypeScript and build production bundle to `dist/` |
-| `npm run preview` | Preview the production build locally |
-| `npm run typecheck` | Run `tsc --noEmit` without emitting files |
+| Command                | Description                                                       |
+| :--------------------- | :---------------------------------------------------------------- |
+| `npm run dev`          | Start Vite development server with HMR                            |
+| `npm run build`        | Type-check with TypeScript and build production bundle to `dist/` |
+| `npm run preview`      | Preview the production build locally                              |
+| `npm run typecheck`    | Run `tsc --noEmit` without emitting files                         |
+| `npm run lint`         | Run Biome linter (fails on warnings/errors)                       |
+| `npm run format`       | Format TypeScript, CSS, and JSON files with Biome                 |
+| `npm run format:check` | Verify formatting with Biome without modifying files              |
+| `npm test`             | Run Vitest unit tests                                             |
+| `npm run test:e2e`     | Run Playwright headless WebGL smoke tests against `vite preview`  |
 
 ## Project Structure
 

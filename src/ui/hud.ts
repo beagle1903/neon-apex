@@ -1,5 +1,5 @@
-import { CarPhysics } from '../vehicle/carPhysics';
-import { CameraMode } from '../camera/chaseCamera';
+import type { CarPhysics } from '../vehicle/carPhysics';
+import type { CameraMode } from '../camera/chaseCamera';
 import type { WeatherState } from '../world/weather';
 import type { BillboardProgress } from '../world/destructibles';
 import type { MissionTelemetry } from '../game/missions';
@@ -109,7 +109,9 @@ export class Hud {
     this.policeUnitsEl = document.getElementById('hud-police-units')!;
     this.policeHeatLabelEl = document.getElementById('hud-police-heat-label')!;
     this.policeStarsEl = document.getElementById('hud-police-stars')!;
-    this.policeHeatMeterEl = document.getElementById('hud-police-heat-meter') as HTMLProgressElement;
+    this.policeHeatMeterEl = document.getElementById(
+      'hud-police-heat-meter'
+    ) as HTMLProgressElement;
     this.policeBustedRowEl = document.getElementById('hud-police-busted-row')!;
     this.policeBustedPctEl = document.getElementById('hud-police-busted-pct')!;
     this.policeBustedMeterEl = document.getElementById(
@@ -201,24 +203,24 @@ export class Hud {
         ? `FRAGILE DELIVERY  •  ${mission.activeMission.biome}`
         : `MISSION ACTIVE  •  ${mission.activeMission.biome}`;
     } else {
-      const bestText = race.bestLapSec !== null ? `  •  BEST ${formatLapTime(race.bestLapSec)}` : '';
+      const bestText =
+        race.bestLapSec !== null ? `  •  BEST ${formatLapTime(race.bestLapSec)}` : '';
       this.raceEl.textContent = `LAP ${race.lapNumber}  •  CP ${race.checkpointIndex}/${race.totalCheckpoints}  •  ${formatLapTime(race.lapTimeSec)}${bestText}`;
     }
 
-    const surfaceLabel =
-      car.isSubmerged
-        ? 'SUBMERGED'
-        : car.groundedCount === 0
-          ? 'AIRBORNE'
-          : car.surface === 'road'
-            ? 'ASPHALT'
-            : car.surface === 'bridge'
-              ? 'BRIDGE DECK'
-              : car.surface === 'sidewalk'
-                ? 'SIDEWALK'
-                : car.surface === 'ramp'
-                  ? 'STUNT RAMP'
-                  : car.surface.toUpperCase();
+    const surfaceLabel = car.isSubmerged
+      ? 'SUBMERGED'
+      : car.groundedCount === 0
+        ? 'AIRBORNE'
+        : car.surface === 'road'
+          ? 'ASPHALT'
+          : car.surface === 'bridge'
+            ? 'BRIDGE DECK'
+            : car.surface === 'sidewalk'
+              ? 'SIDEWALK'
+              : car.surface === 'ramp'
+                ? 'STUNT RAMP'
+                : car.surface.toUpperCase();
     this.surfaceEl.textContent = surfaceLabel;
     this.timeEl.textContent = timeLabel;
     this.weatherEl.textContent = weatherLabel;

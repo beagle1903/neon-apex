@@ -31,7 +31,7 @@ function createCarbonTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasT
   const cell = 8;
   for (let y = 0; y < size; y += cell) {
     for (let x = 0; x < size; x += cell) {
-      const diag = ((x / cell + y / cell) % 2) === 0;
+      const diag = (x / cell + y / cell) % 2 === 0;
       const grad = ctx.createLinearGradient(x, y, x + cell, y + cell);
       if (diag) {
         grad.addColorStop(0, '#2a303b');

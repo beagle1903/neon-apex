@@ -184,8 +184,8 @@ export class AmbientLifeSystem {
     this.bodyMesh.castShadow = true;
 
     const sedanPalette = [
-      0x2563eb, 0xf8fafc, 0x94a3b8, 0x10b981, 0x6366f1,
-      0xec4899, 0x334155, 0x0ea5e9, 0xd946ef, 0x14b8a6, 0xea580c,
+      0x2563eb, 0xf8fafc, 0x94a3b8, 0x10b981, 0x6366f1, 0xec4899, 0x334155, 0x0ea5e9, 0xd946ef,
+      0x14b8a6, 0xea580c,
     ];
 
     for (let i = 0; i < count; i++) {
@@ -223,7 +223,10 @@ export class AmbientLifeSystem {
 
   setDensity(multiplier: number): void {
     const clamped = Math.max(0.15, Math.min(1, multiplier));
-    const nextCount = Math.max(4, Math.min(this.traffic.length, Math.round(this.traffic.length * clamped)));
+    const nextCount = Math.max(
+      4,
+      Math.min(this.traffic.length, Math.round(this.traffic.length * clamped))
+    );
     this.activeTrafficCount = nextCount;
     this.bodyMesh.count = nextCount;
     this.cabinMesh.count = nextCount;
@@ -301,12 +304,56 @@ export class AmbientLifeSystem {
 
     const dims =
       kind === 'bus'
-        ? { bw: 2.35, bh: 2.35, bl: 8.4, by: 1.55, cw: 2.4, ch: 0.9, cl: 7.4, cy: 1.95, hl: 4.35, sign: true }
+        ? {
+            bw: 2.35,
+            bh: 2.35,
+            bl: 8.4,
+            by: 1.55,
+            cw: 2.4,
+            ch: 0.9,
+            cl: 7.4,
+            cy: 1.95,
+            hl: 4.35,
+            sign: true,
+          }
         : kind === 'van'
-          ? { bw: 2.05, bh: 1.6, bl: 5.0, by: 1.15, cw: 1.92, ch: 0.65, cl: 1.8, cy: 1.48, hl: 2.6, sign: false }
+          ? {
+              bw: 2.05,
+              bh: 1.6,
+              bl: 5.0,
+              by: 1.15,
+              cw: 1.92,
+              ch: 0.65,
+              cl: 1.8,
+              cy: 1.48,
+              hl: 2.6,
+              sign: false,
+            }
           : kind === 'coupe'
-            ? { bw: 1.88, bh: 0.54, bl: 4.2, by: 0.54, cw: 1.52, ch: 0.44, cl: 1.75, cy: 0.96, hl: 2.15, sign: false }
-            : { bw: 1.88, bh: 0.64, bl: 4.05, by: 0.56, cw: 1.54, ch: 0.54, cl: 2.05, cy: 1.08, hl: 2.1, sign: kind === 'taxi' };
+            ? {
+                bw: 1.88,
+                bh: 0.54,
+                bl: 4.2,
+                by: 0.54,
+                cw: 1.52,
+                ch: 0.44,
+                cl: 1.75,
+                cy: 0.96,
+                hl: 2.15,
+                sign: false,
+              }
+            : {
+                bw: 1.88,
+                bh: 0.64,
+                bl: 4.05,
+                by: 0.56,
+                cw: 1.54,
+                ch: 0.54,
+                cl: 2.05,
+                cy: 1.08,
+                hl: 2.1,
+                sign: kind === 'taxi',
+              };
 
     const highwayBoost = route === 'city' ? 0 : 6.5;
     const baseSpd =
@@ -823,7 +870,8 @@ export class AmbientLifeSystem {
         for (let j = 0; j < activeCount; j++) {
           if (i === j) continue;
           const other = this.traffic[j];
-          if (other.route !== car.route || other.axis !== car.axis || other.dir !== car.dir) continue;
+          if (other.route !== car.route || other.axis !== car.axis || other.dir !== car.dir)
+            continue;
           if (Math.abs(other.laneCoord - car.laneCoord) > 2.2) continue;
 
           const gap =
@@ -850,7 +898,8 @@ export class AmbientLifeSystem {
       }
 
       // 4. Smooth acceleration/braking & dynamic brake-light color
-      const isBraking = targetSpeed < car.currentSpeed - 1.2 || (targetSpeed < 0.2 && car.currentSpeed < 0.5);
+      const isBraking =
+        targetSpeed < car.currentSpeed - 1.2 || (targetSpeed < 0.2 && car.currentSpeed < 0.5);
       if (isBraking !== car.braking) {
         car.braking = isBraking;
         const c = isBraking ? this.brakeRed : this.idleRed;

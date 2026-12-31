@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { CarPhysics } from './carPhysics';
+import type { CarPhysics } from './carPhysics';
 import { createCarTextures } from './carTextures';
 
 function mergeStaticMeshesInGroup(group: THREE.Group, exclude: ReadonlySet<THREE.Object3D>): void {
@@ -90,10 +90,34 @@ interface PaintLivery {
 
 const LIVERIES: PaintLivery[] = [
   { name: 'CRIMSON GT', body: 0xdc2626, stripe: 0xf8fafc, caliper: 0xfacc15, underglow: 0x38bdf8 },
-  { name: 'MIDNIGHT COBALT', body: 0x1d4ed8, stripe: 0x38bdf8, caliper: 0xef4444, underglow: 0x60a5fa },
-  { name: 'SUNBURST GOLD', body: 0xeab308, stripe: 0x111827, caliper: 0xdc2626, underglow: 0xf59e0b },
-  { name: 'EMERALD SPEC', body: 0x059669, stripe: 0xd1fae5, caliper: 0xfacc15, underglow: 0x34d399 },
-  { name: 'PEARL CARBON', body: 0xf1f5f9, stripe: 0xe11d48, caliper: 0xe11d48, underglow: 0xa855f7 },
+  {
+    name: 'MIDNIGHT COBALT',
+    body: 0x1d4ed8,
+    stripe: 0x38bdf8,
+    caliper: 0xef4444,
+    underglow: 0x60a5fa,
+  },
+  {
+    name: 'SUNBURST GOLD',
+    body: 0xeab308,
+    stripe: 0x111827,
+    caliper: 0xdc2626,
+    underglow: 0xf59e0b,
+  },
+  {
+    name: 'EMERALD SPEC',
+    body: 0x059669,
+    stripe: 0xd1fae5,
+    caliper: 0xfacc15,
+    underglow: 0x34d399,
+  },
+  {
+    name: 'PEARL CARBON',
+    body: 0xf1f5f9,
+    stripe: 0xe11d48,
+    caliper: 0xe11d48,
+    underglow: 0xa855f7,
+  },
 ];
 
 export class CarMesh {
@@ -357,10 +381,7 @@ export class CarMesh {
       haunch.castShadow = true;
       this.bodyGroup.add(haunch);
 
-      const lip = new THREE.Mesh(
-        new THREE.TorusGeometry(0.46, 0.045, 8, 20, Math.PI),
-        carbonMat
-      );
+      const lip = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.045, 8, 20, Math.PI), carbonMat);
       lip.rotation.y = Math.PI / 2;
       lip.position.set(hx + Math.sign(hx) * 0.09, -0.09, hz);
       this.bodyGroup.add(lip);
@@ -472,15 +493,24 @@ export class CarMesh {
       }
 
       // Tubular racing roll-cage bars
-      const cageMain = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.68, 8), this.accentMat);
+      const cageMain = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.028, 0.028, 0.68, 8),
+        this.accentMat
+      );
       cageMain.position.set(side * 0.58, 0.64, 0.46);
       cageMain.rotation.x = 0.18;
-      const cageDiag = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.72, 6), this.accentMat);
+      const cageDiag = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.024, 0.024, 0.72, 6),
+        this.accentMat
+      );
       cageDiag.position.set(side * 0.58, 0.66, 0.8);
       cageDiag.rotation.x = -0.78;
       this.bodyGroup.add(cageMain, cageDiag);
     }
-    const cageCross = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 1.18, 8), this.accentMat);
+    const cageCross = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.028, 0.028, 1.18, 8),
+      this.accentMat
+    );
     cageCross.rotation.z = Math.PI / 2;
     cageCross.position.set(0, 0.86, 0.5);
     this.bodyGroup.add(cageCross);
@@ -712,7 +742,10 @@ export class CarMesh {
         this.bodyGroup.add(blade);
       }
 
-      const revLight = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.055, 0.07), this.reverseLightMat);
+      const revLight = new THREE.Mesh(
+        new THREE.BoxGeometry(0.2, 0.055, 0.07),
+        this.reverseLightMat
+      );
       revLight.position.set(side * 0.36, 0.24, 2.14);
       this.bodyGroup.add(revLight);
     }
@@ -769,7 +802,10 @@ export class CarMesh {
     });
 
     for (const sx of [-0.58, -0.36, 0.36, 0.58]) {
-      const outerPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.065, 0.26, 12), titaniumTipMat);
+      const outerPipe = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.06, 0.065, 0.26, 12),
+        titaniumTipMat
+      );
       outerPipe.rotation.x = Math.PI / 2;
       outerPipe.position.set(sx, -0.06, 2.16);
       const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.06, 10), interiorMat);
@@ -845,7 +881,10 @@ export class CarMesh {
       this.bodyGroup.add(arm);
       this.suspensionArms.push(arm);
 
-      const spring = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.34, 8), this.accentMat);
+      const spring = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.055, 0.055, 0.34, 8),
+        this.accentMat
+      );
       spring.position.set(side * 0.76, -0.12, wz);
       spring.rotation.z = side * 0.24;
       this.bodyGroup.add(spring);
@@ -909,21 +948,23 @@ export class CarMesh {
         for (const spread of [-0.16, 0.16]) {
           const a = baseA + spread;
           const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.23, 0.028), forgedAlloyMat);
-          spoke.position.set(
-            side * 0.135,
-            Math.cos(a) * 0.135,
-            Math.sin(a) * 0.135
-          );
+          spoke.position.set(side * 0.135, Math.cos(a) * 0.135, Math.sin(a) * 0.135);
           spoke.rotation.x = a;
           spinGroup.add(spoke);
         }
       }
 
       // Center hub ring + anodized center-lock hex nut
-      const hubBase = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.07, 12), forgedAlloyMat);
+      const hubBase = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.075, 0.075, 0.07, 12),
+        forgedAlloyMat
+      );
       hubBase.rotation.z = Math.PI / 2;
       hubBase.position.x = side * 0.125;
-      const centerLock = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.056, 0.055, 6), this.accentMat);
+      const centerLock = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.048, 0.056, 0.055, 6),
+        this.accentMat
+      );
       centerLock.rotation.z = Math.PI / 2;
       centerLock.position.x = side * 0.165;
       spinGroup.add(hubBase, centerLock);
@@ -1028,11 +1069,7 @@ export class CarMesh {
 
     // 3. Active Aero GT3 Wing (frame-rate independent air brake under braking, low drag on boost)
     const targetWingPitch =
-      physics.isBraking && physics.speedKmh > 45
-        ? 0.46
-        : physics.isBoosting
-          ? 0.03
-          : 0.14;
+      physics.isBraking && physics.speedKmh > 45 ? 0.46 : physics.isBoosting ? 0.03 : 0.14;
     const wingLerp = safeDt > 0 ? 1 - Math.exp(-10.5 * safeDt) : 0;
     this.activeWingPitch += (targetWingPitch - this.activeWingPitch) * wingLerp;
     this.activeWingBladeGroup.rotation.x = this.activeWingPitch;
@@ -1072,8 +1109,7 @@ export class CarMesh {
     // 7. Auto Headlights & Underglow (decouple daytime low-visibility lens/DRL glow from night ground beams & neon underglow)
     const lensGlow = Math.min(1, Math.max(nightFactor, rainLightFactor * 0.75));
     const nightBeam = nightFactor > 0.22 ? ((nightFactor - 0.22) / 0.78) * 26 : 0;
-    const stormMistBeam =
-      rainLightFactor > 0.88 ? ((rainLightFactor - 0.88) / 0.12) * 2.2 : 0;
+    const stormMistBeam = rainLightFactor > 0.88 ? ((rainLightFactor - 0.88) / 0.12) * 2.2 : 0;
     const beamPower = Math.max(nightBeam, stormMistBeam);
     const rightFlicker = dmg > 0.55 && Math.sin(time * 34) > 0.35 ? 0.15 : 1;
     this.headSpotL.intensity = physics.isWrecked ? 0 : beamPower;

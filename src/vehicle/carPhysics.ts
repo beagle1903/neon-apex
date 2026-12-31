@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  SurfaceType,
+  type SurfaceType,
   VISTA_COLLIDERS,
   getCanyonRoadCenterZ,
   getCanyonRoadYaw,
@@ -87,10 +87,38 @@ export class CarPhysics {
   surface: SurfaceType = 'road';
 
   readonly wheels: WheelState[] = [
-    { localOffset: new THREE.Vector3(-0.92, 0, -1.35), worldPos: new THREE.Vector3(), compression: 0.4, grounded: true, surface: 'road', isFront: true },
-    { localOffset: new THREE.Vector3(0.92, 0, -1.35), worldPos: new THREE.Vector3(), compression: 0.4, grounded: true, surface: 'road', isFront: true },
-    { localOffset: new THREE.Vector3(-0.92, 0, 1.35), worldPos: new THREE.Vector3(), compression: 0.4, grounded: true, surface: 'road', isFront: false },
-    { localOffset: new THREE.Vector3(0.92, 0, 1.35), worldPos: new THREE.Vector3(), compression: 0.4, grounded: true, surface: 'road', isFront: false },
+    {
+      localOffset: new THREE.Vector3(-0.92, 0, -1.35),
+      worldPos: new THREE.Vector3(),
+      compression: 0.4,
+      grounded: true,
+      surface: 'road',
+      isFront: true,
+    },
+    {
+      localOffset: new THREE.Vector3(0.92, 0, -1.35),
+      worldPos: new THREE.Vector3(),
+      compression: 0.4,
+      grounded: true,
+      surface: 'road',
+      isFront: true,
+    },
+    {
+      localOffset: new THREE.Vector3(-0.92, 0, 1.35),
+      worldPos: new THREE.Vector3(),
+      compression: 0.4,
+      grounded: true,
+      surface: 'road',
+      isFront: false,
+    },
+    {
+      localOffset: new THREE.Vector3(0.92, 0, 1.35),
+      worldPos: new THREE.Vector3(),
+      compression: 0.4,
+      grounded: true,
+      surface: 'road',
+      isFront: false,
+    },
   ];
 
   private readonly rideHeight = 0.72;
@@ -171,8 +199,7 @@ export class CarPhysics {
       return best;
     };
 
-    const inPark = (cx: number, cz: number): boolean =>
-      cx > -76 && cx < 76 && cz > 84 && cz < 236;
+    const inPark = (cx: number, cz: number): boolean => cx > -76 && cx < 76 && cz > 84 && cz < 236;
 
     // 1. Inside Central Park -> always recover to nearest dry perimeter boulevard
     if (inPark(x, z)) {
@@ -184,8 +211,14 @@ export class CarPhysics {
     // 2. Inside City Bounds -> nearest dry city avenue
     if (isInCityBounds(x, z)) {
       const pitch = CITY_CONFIG.BLOCK_PITCH;
-      const nearX = Math.max(CITY_CONFIG.MIN_X, Math.min(CITY_CONFIG.MAX_X, Math.round(x / pitch) * pitch));
-      const nearZ = Math.max(CITY_CONFIG.MIN_Z, Math.min(CITY_CONFIG.MAX_Z, Math.round(z / pitch) * pitch));
+      const nearX = Math.max(
+        CITY_CONFIG.MIN_X,
+        Math.min(CITY_CONFIG.MAX_X, Math.round(x / pitch) * pitch)
+      );
+      const nearZ = Math.max(
+        CITY_CONFIG.MIN_Z,
+        Math.min(CITY_CONFIG.MAX_Z, Math.round(z / pitch) * pitch)
+      );
       let candX: number;
       let candZ: number;
       let candYaw: number;
@@ -406,13 +439,20 @@ export class CarPhysics {
         w.grounded = true;
         groundedCount++;
         const target = this.rideHeight;
-        w.compression = Math.max(0, Math.min(1, (target - distToGround + 0.15) / this.suspensionTravel));
+        w.compression = Math.max(
+          0,
+          Math.min(1, (target - distToGround + 0.15) / this.suspensionTravel)
+        );
       } else {
         w.grounded = false;
         w.compression = 0;
       }
 
-      w.worldPos.set(wx, w.grounded ? sample.height + 0.34 : this.position.y - this.rideHeight + 0.34, wz);
+      w.worldPos.set(
+        wx,
+        w.grounded ? sample.height + 0.34 : this.position.y - this.rideHeight + 0.34,
+        wz
+      );
     }
 
     avgGroundY *= 0.25;
@@ -480,7 +520,8 @@ export class CarPhysics {
     this.steerAngle += (targetSteer - this.steerAngle) * Math.min(1, dt * 11.5);
 
     // 6. Traction, acceleration, braking, and drift (with weather wet/snow grip modifiers)
-    const onOffroad = this.surface === 'grass' || this.surface === 'sand' || this.surface === 'rock';
+    const onOffroad =
+      this.surface === 'grass' || this.surface === 'sand' || this.surface === 'rock';
     const inWater = this.surface === 'water';
     const wetness = Math.max(0, Math.min(1, weather?.wetness ?? 0));
     const snowFactor = Math.max(0, Math.min(1, weather?.snowFactor ?? 0));
@@ -544,7 +585,11 @@ export class CarPhysics {
       const lateralGrip = (activeControls.handbrake ? 1.65 : 8.5) * gripScale;
       if (activeControls.handbrake && Math.abs(activeControls.steer) > 0.1 && speedAbs > 10) {
         vLateral += -activeControls.steer * (9.5 + weatherSlipBoost * 2.4) * dt;
-      } else if (weatherSlipBoost > 0.05 && Math.abs(activeControls.steer) > 0.15 && speedAbs > 14) {
+      } else if (
+        weatherSlipBoost > 0.05 &&
+        Math.abs(activeControls.steer) > 0.15 &&
+        speedAbs > 14
+      ) {
         // Livelier rear-end slip on wet/snowy curves while remaining stable at highway speeds
         const speedNorm = Math.min(1, (speedAbs - 12) / 22);
         vLateral += -activeControls.steer * 2.8 * weatherSlipBoost * speedNorm * dt;
@@ -585,10 +630,13 @@ export class CarPhysics {
     const rightY = (wheelGroundY[1] + wheelGroundY[3]) * 0.5;
 
     const targetTerrainPitch =
-      groundedCount > 0 ? Math.atan2(frontY - rearY, 2.7) : Math.max(-0.45, Math.min(0.45, this.velocity.y * 0.028));
+      groundedCount > 0
+        ? Math.atan2(frontY - rearY, 2.7)
+        : Math.max(-0.45, Math.min(0.45, this.velocity.y * 0.028));
     const targetTerrainRoll = groundedCount > 0 ? Math.atan2(leftY - rightY, 1.84) : 0;
 
-    const accelPitch = (this.isBoosting ? 0.065 : activeControls.throttle * 0.032) - (this.isBraking ? 0.045 : 0);
+    const accelPitch =
+      (this.isBoosting ? 0.065 : activeControls.throttle * 0.032) - (this.isBraking ? 0.045 : 0);
     const turnRoll = -this.steerAngle * Math.min(1, speedAbs / 24) * 0.14;
 
     this.pitch += (targetTerrainPitch - this.pitch) * Math.min(1, dt * 10);
@@ -824,7 +872,7 @@ export class CarPhysics {
       if (vn < 0) {
         const impact = Math.min(1, Math.abs(vn) / 22);
         const restitution = prop.kind === 'rock' ? 0.32 : prop.kind === 'tree' ? 0.22 : 0.14;
-        const tangentialDrag = prop.kind === 'rock' ? 0.84 : prop.kind === 'tree' ? 0.80 : 0.90;
+        const tangentialDrag = prop.kind === 'rock' ? 0.84 : prop.kind === 'tree' ? 0.8 : 0.9;
         const dmgMult = prop.kind === 'rock' ? 1.25 : prop.kind === 'tree' ? 1.0 : 0.55;
 
         this.velocity.x -= (1 + restitution) * vn * nx;

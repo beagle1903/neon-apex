@@ -18,15 +18,7 @@ export const WORLD_CONFIG = {
 } as const;
 
 export type SurfaceType =
-  | 'road'
-  | 'sidewalk'
-  | 'bridge'
-  | 'shoulder'
-  | 'grass'
-  | 'sand'
-  | 'rock'
-  | 'ramp'
-  | 'water';
+  'road' | 'sidewalk' | 'bridge' | 'shoulder' | 'grass' | 'sand' | 'rock' | 'ramp' | 'water';
 
 export interface RampInfo {
   x: number;
@@ -197,9 +189,7 @@ export function getRoadCenterX(z: number): number {
   }
   const offset = z > CITY_CONFIG.MAX_Z ? z - CITY_CONFIG.MAX_Z : z - CITY_CONFIG.BRIDGE_END_Z;
   const rampIn = smoothstep(0, 180, Math.abs(offset));
-  const raw =
-    Math.sin(offset * 0.0045) * 115 +
-    Math.sin(offset * 0.011) * 38;
+  const raw = Math.sin(offset * 0.0045) * 115 + Math.sin(offset * 0.011) * 38;
   return raw * rampIn;
 }
 
@@ -358,7 +348,9 @@ export function getTerrainHeight(x: number, z: number): number {
 
   // Wilderness terrain (Alpine peaks to the North, Red-Rock mesas to the West, Emerald hills South/East)
   const roadDist = Math.abs(getRoadSignedDistance(x, z));
-  const useCanyonRoad = isOnCanyonHighwayCorridor(x, z) && Math.abs(getCanyonRoadSignedDistance(x, z)) <= roadDist + 0.01;
+  const useCanyonRoad =
+    isOnCanyonHighwayCorridor(x, z) &&
+    Math.abs(getCanyonRoadSignedDistance(x, z)) <= roadDist + 0.01;
   const roadY = useCanyonRoad ? getCanyonRoadBaseHeight(x) : getRoadBaseHeight(z);
   const biome = getBiomeValue(x, z);
 
@@ -497,7 +489,7 @@ function sampleRampHeight(x: number, z: number, ramp: RampInfo): number | null {
   }
 
   const t = (halfL - localZ) / ramp.length;
-  const curve = Math.pow(Math.max(0, Math.min(1, t)), 1.25);
+  const curve = Math.max(0, Math.min(1, t)) ** 1.25;
   return ramp.baseY + curve * ramp.height;
 }
 
@@ -508,7 +500,12 @@ export function sampleSurface(x: number, z: number): SurfaceSample {
   // 1. Check Golden Bay Suspension Bridge deck first
   const bridgeH = getBridgeHeight(x, z);
   if (bridgeH !== null && bridgeH > terrainY - 0.5) {
-    return { height: bridgeH, surface: 'bridge', roadSignedDist: x - CITY_CONFIG.BRIDGE_X, waterSurfaceY: null };
+    return {
+      height: bridgeH,
+      surface: 'bridge',
+      roadSignedDist: x - CITY_CONFIG.BRIDGE_X,
+      waterSurfaceY: null,
+    };
   }
 
   // 1b. Check Harbor Wooden Pier deck so players can drive cleanly to the Coastal Lighthouse

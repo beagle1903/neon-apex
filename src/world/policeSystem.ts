@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  BoxCollider,
+  type BoxCollider,
   CITY_CONFIG,
   getNearbyBuildingColliders,
   isInCityBounds,
@@ -17,12 +17,7 @@ import type { DestructiblePropKind } from './destructibles';
 
 export type PolicePursuitState = 'idle' | 'pursuit' | 'cooldown' | 'busted' | 'escaped';
 
-export type PoliceInfractionSource =
-  | 'traffic'
-  | 'prop'
-  | 'billboard'
-  | 'red_light'
-  | 'police_ram';
+export type PoliceInfractionSource = 'traffic' | 'prop' | 'billboard' | 'red_light' | 'police_ram';
 
 export interface PoliceRadarUnit {
   x: number;
@@ -99,7 +94,10 @@ export const POLICE_CONFIG = {
 
 export function computeHeatLevel(heatPoints: number): number {
   if (heatPoints <= 0) return 0;
-  return Math.min(POLICE_CONFIG.MAX_HEAT, Math.floor(heatPoints / POLICE_CONFIG.HEAT_PER_LEVEL) + 1);
+  return Math.min(
+    POLICE_CONFIG.MAX_HEAT,
+    Math.floor(heatPoints / POLICE_CONFIG.HEAT_PER_LEVEL) + 1
+  );
 }
 
 export function computeHeatTierProgress(heatPoints: number): number {
@@ -167,7 +165,12 @@ function normalizeAngle(angle: number): number {
   return a;
 }
 
-function pointInsideColliders(x: number, z: number, colliders: readonly BoxCollider[], pad: number): boolean {
+function pointInsideColliders(
+  x: number,
+  z: number,
+  colliders: readonly BoxCollider[],
+  pad: number
+): boolean {
   for (let i = 0; i < colliders.length; i++) {
     const c = colliders[i];
     if (x >= c.minX - pad && x <= c.maxX + pad && z >= c.minZ - pad && z <= c.maxZ + pad) {
@@ -351,25 +354,16 @@ export class PoliceSystem {
     const root = new THREE.Group();
 
     // Front & rear black interceptor chassis clips (forward is -Z)
-    const frontClip = new THREE.Mesh(
-      new THREE.BoxGeometry(1.94, 0.58, 1.52),
-      this.sharedBlackMat
-    );
+    const frontClip = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.58, 1.52), this.sharedBlackMat);
     frontClip.position.set(0, 0.56, -1.48);
     frontClip.castShadow = true;
 
-    const rearClip = new THREE.Mesh(
-      new THREE.BoxGeometry(1.94, 0.62, 1.38),
-      this.sharedBlackMat
-    );
+    const rearClip = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.62, 1.38), this.sharedBlackMat);
     rearClip.position.set(0, 0.58, 1.56);
     rearClip.castShadow = true;
 
     // Classic white center door section
-    const centerDoors = new THREE.Mesh(
-      new THREE.BoxGeometry(1.96, 0.6, 1.68),
-      this.sharedWhiteMat
-    );
+    const centerDoors = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.6, 1.68), this.sharedWhiteMat);
     centerDoors.position.set(0, 0.57, 0.08);
     centerDoors.castShadow = true;
 
@@ -383,17 +377,11 @@ export class PoliceSystem {
     doorBadge.position.set(0, 0.68, -0.05);
 
     // Tinted greenhouse cabin + white roof panel
-    const cabin = new THREE.Mesh(
-      new THREE.BoxGeometry(1.62, 0.52, 2.02),
-      this.sharedGlassMat
-    );
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.52, 2.02), this.sharedGlassMat);
     cabin.position.set(0, 1.09, 0.12);
     cabin.castShadow = true;
 
-    const roof = new THREE.Mesh(
-      new THREE.BoxGeometry(1.56, 0.09, 1.72),
-      this.sharedWhiteMat
-    );
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.09, 1.72), this.sharedWhiteMat);
     roof.position.set(0, 1.37, 0.14);
 
     // Front heavy push bumper / ram bar
@@ -411,10 +399,7 @@ export class PoliceSystem {
     pushBarGroup.add(leftUpright, rightUpright, topCross, lowCross);
 
     // Subtle pursuit rear lip spoiler
-    const spoiler = new THREE.Mesh(
-      new THREE.BoxGeometry(1.74, 0.08, 0.24),
-      this.sharedBlackMat
-    );
+    const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.08, 0.24), this.sharedBlackMat);
     spoiler.position.set(0, 0.96, 2.14);
 
     // Roof lightbar mounting rack + alternating red/blue emissive lenses
@@ -441,10 +426,7 @@ export class PoliceSystem {
     const redLens = new THREE.Mesh(lensGeo, redLensMat);
     redLens.position.set(-0.34, 1.53, 0.02);
 
-    const centerPod = new THREE.Mesh(
-      new THREE.BoxGeometry(0.22, 0.13, 0.22),
-      this.sharedWhiteMat
-    );
+    const centerPod = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.13, 0.22), this.sharedWhiteMat);
     centerPod.position.set(0, 1.53, 0.02);
 
     const blueLens = new THREE.Mesh(lensGeo, blueLensMat);
@@ -669,8 +651,7 @@ export class PoliceSystem {
     const minSpeed = kind === 'cone' ? 68 : 44;
     if (playerSpeedKmh < minSpeed && impactSpeed < 14) return null;
     this.propCooldown = 0.45;
-    const base =
-      kind === 'hydrant' ? 46 : kind === 'bollard' ? 38 : kind === 'bench' ? 32 : 16;
+    const base = kind === 'hydrant' ? 46 : kind === 'bollard' ? 38 : kind === 'bench' ? 32 : 16;
     return this.addHeat(base, playerX, playerZ, playerYaw, 'prop');
   }
 
@@ -1243,12 +1224,15 @@ export class PoliceSystem {
           const rightX = Math.cos(c.yaw);
           const rightZ = -Math.sin(c.yaw);
           const sideDot = sdx * rightX + sdz * rightZ;
-          steerDelta += (sideDot >= 0 ? -0.35 : 0.35);
+          steerDelta += sideDot >= 0 ? -0.35 : 0.35;
         }
       }
 
       const maxTurnRate = 2.85; // rad/s responsive arcade pursuit turn rate
-      const turnStep = Math.max(-maxTurnRate * dt, Math.min(maxTurnRate * dt, steerDelta * 3.8 * dt));
+      const turnStep = Math.max(
+        -maxTurnRate * dt,
+        Math.min(maxTurnRate * dt, steerDelta * 3.8 * dt)
+      );
       c.yaw = normalizeAngle(c.yaw + turnStep);
 
       // Slow into sharp turns to avoid wide understeer into walls
@@ -1382,9 +1366,9 @@ export class PoliceSystem {
     c.visuals.root.rotation.set(c.pitch, c.yaw, 0, 'YXZ');
 
     // Strobe pattern: crisp alternating double-flash red / double-flash blue
-    const strobeTick = ((elapsedSec * 7.2 + c.flashPhase) % 2 + 2) % 2;
+    const strobeTick = (((elapsedSec * 7.2 + c.flashPhase) % 2) + 2) % 2;
     const isRedPhase = strobeTick < 1;
-    const subPulse = (strobeTick % 1) < 0.38 || ((strobeTick % 1) > 0.52 && (strobeTick % 1) < 0.88);
+    const subPulse = strobeTick % 1 < 0.38 || (strobeTick % 1 > 0.52 && strobeTick % 1 < 0.88);
     const activeEmissive = (2.6 + nightFactor * 3.0) * (subPulse ? 1 : 0.2);
     const idleEmissive = 0.25;
 

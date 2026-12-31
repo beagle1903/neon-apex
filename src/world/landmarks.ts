@@ -1,10 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import {
-  CITY_CIRCUIT_CHECKPOINTS,
-  CITY_CONFIG,
-  getBridgeHeight,
-} from './cityData';
+import { CITY_CIRCUIT_CHECKPOINTS, CITY_CONFIG, getBridgeHeight } from './cityData';
 import { VISTA_COLLIDERS } from './worldData';
 import { createHighwaySignMaterial } from './billboardTextures';
 import { applyRoadWeatherResponse, getRoadTextureSet } from './roadTextures';
@@ -258,12 +254,7 @@ export class LandmarksSystem {
       // 4 verts per row: 0=leftTop, 1=leftBot, 2=rightBot, 3=rightTop
       const topY = y + deckLift - 0.01;
       const botY = y - deckDepth;
-      girderPositions.push(
-        -halfW, topY, z,
-        -halfW, botY, z,
-        halfW, botY, z,
-        halfW, topY, z
-      );
+      girderPositions.push(-halfW, topY, z, -halfW, botY, z, halfW, botY, z, halfW, topY, z);
       if (i < segs) {
         const r0 = i * 4;
         const r1 = (i + 1) * 4;
@@ -280,15 +271,31 @@ export class LandmarksSystem {
       const rTop = y + railHeight;
       // Left rail cross-section: outerBot, outerTop, innerTop, innerBot
       railPositions.push(
-        -railOuter, rBot, z,
-        -railOuter, rTop, z,
-        -railInner, rTop, z,
-        -railInner, rBot, z,
+        -railOuter,
+        rBot,
+        z,
+        -railOuter,
+        rTop,
+        z,
+        -railInner,
+        rTop,
+        z,
+        -railInner,
+        rBot,
+        z,
         // Right rail cross-section: innerBot, innerTop, outerTop, outerBot
-        railInner, rBot, z,
-        railInner, rTop, z,
-        railOuter, rTop, z,
-        railOuter, rBot, z
+        railInner,
+        rBot,
+        z,
+        railInner,
+        rTop,
+        z,
+        railOuter,
+        rTop,
+        z,
+        railOuter,
+        rBot,
+        z
       );
       if (i < segs) {
         const b0 = i * 8;
@@ -353,7 +360,11 @@ export class LandmarksSystem {
 
     // Continuous crimson approach barrier rails bridging the waterfront/Alpine transitions (z = -491..-500 & -940..-949)
     const approachRailLen = 9.2;
-    const approachRailGeo = new THREE.BoxGeometry(railOuter - railInner, railHeight, approachRailLen);
+    const approachRailGeo = new THREE.BoxGeometry(
+      railOuter - railInner,
+      railHeight,
+      approachRailLen
+    );
     const approachRails = new THREE.InstancedMesh(approachRailGeo, crimsonMat, 4);
     approachRails.castShadow = true;
     approachRails.receiveShadow = true;
@@ -512,7 +523,11 @@ export class LandmarksSystem {
     });
 
     const dummy = new THREE.Object3D();
-    const legMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.7, 1.1, 44, 6), steelMat, 4);
+    const legMesh = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.7, 1.1, 44, 6),
+      steelMat,
+      4
+    );
     let legIdx = 0;
     for (const sz of [-5, 5]) {
       for (const sx of [-1, 1]) {

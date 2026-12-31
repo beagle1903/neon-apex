@@ -222,13 +222,7 @@ describe('ChunkManager GPU Disposal & Batched City Signals (#40, #41)', () => {
 
     const nearby = cm.getNearbyPropColliders(40, -40);
     const planters = nearby.filter(
-      (p) =>
-        p.kind === 'tree' &&
-        p.radius >= 1.0 &&
-        p.x >= 0 &&
-        p.x <= 80 &&
-        p.z >= -80 &&
-        p.z <= 0
+      (p) => p.kind === 'tree' && p.radius >= 1.0 && p.x >= 0 && p.x <= 80 && p.z >= -80 && p.z <= 0
     );
     // Each city block spawns 4 sidewalk planters around its perimeter
     expect(planters.length).toBeGreaterThanOrEqual(4);

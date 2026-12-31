@@ -167,10 +167,38 @@ export function getBonusBillboardSpecs(): BonusBillboardSpec[] {
     { id: 'bb-12', x: -240, z: -228, yaw: Math.PI / 2, colorHex: 0xf43f5e, label: 'WEST LOOP' },
     { id: 'bb-13', x: -148, z: -40, yaw: 0, colorHex: 0x22d3ee, label: 'CHICANE' },
     { id: 'bb-14', x: -12, z: -472, yaw: 0, colorHex: 0xfb923c, label: 'BRIDGE GATE' },
-    { id: 'bb-15', x: getRoadCenterX(alpineZ1) + 7.5, z: alpineZ1, yaw: 0.15, colorHex: 0x60a5fa, label: 'ALPINE PASS' },
-    { id: 'bb-16', x: getRoadCenterX(alpineZ2) - 7.5, z: alpineZ2, yaw: -0.15, colorHex: 0xa855f7, label: 'PEAK RUN' },
-    { id: 'bb-17', x: canyonX1, z: getCanyonRoadCenterZ(canyonX1) + 7.5, yaw: Math.PI / 2, colorHex: 0xf97316, label: 'RED ROCK' },
-    { id: 'bb-18', x: canyonX2, z: getCanyonRoadCenterZ(canyonX2) - 7.5, yaw: Math.PI / 2, colorHex: 0xfacc15, label: 'MESA RUN' },
+    {
+      id: 'bb-15',
+      x: getRoadCenterX(alpineZ1) + 7.5,
+      z: alpineZ1,
+      yaw: 0.15,
+      colorHex: 0x60a5fa,
+      label: 'ALPINE PASS',
+    },
+    {
+      id: 'bb-16',
+      x: getRoadCenterX(alpineZ2) - 7.5,
+      z: alpineZ2,
+      yaw: -0.15,
+      colorHex: 0xa855f7,
+      label: 'PEAK RUN',
+    },
+    {
+      id: 'bb-17',
+      x: canyonX1,
+      z: getCanyonRoadCenterZ(canyonX1) + 7.5,
+      yaw: Math.PI / 2,
+      colorHex: 0xf97316,
+      label: 'RED ROCK',
+    },
+    {
+      id: 'bb-18',
+      x: canyonX2,
+      z: getCanyonRoadCenterZ(canyonX2) - 7.5,
+      yaw: Math.PI / 2,
+      colorHex: 0xfacc15,
+      label: 'MESA RUN',
+    },
   ];
 }
 
@@ -235,7 +263,11 @@ export class DestructibleSystem {
       roughness: 0.35,
       metalness: 0.72,
     });
-    this.bollardMesh = new THREE.InstancedMesh(bollardGeo, bollardMat, Math.max(1, bollards.length));
+    this.bollardMesh = new THREE.InstancedMesh(
+      bollardGeo,
+      bollardMat,
+      Math.max(1, bollards.length)
+    );
     this.bollardMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.bollardMesh.frustumCulled = false;
     this.bollardMesh.castShadow = false;
@@ -248,7 +280,11 @@ export class DestructibleSystem {
       roughness: 0.38,
       metalness: 0.45,
     });
-    this.hydrantMesh = new THREE.InstancedMesh(hydrantGeo, hydrantMat, Math.max(1, hydrants.length));
+    this.hydrantMesh = new THREE.InstancedMesh(
+      hydrantGeo,
+      hydrantMat,
+      Math.max(1, hydrants.length)
+    );
     this.hydrantMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.hydrantMesh.frustumCulled = false;
     this.hydrantMesh.castShadow = false;
@@ -352,7 +388,7 @@ export class DestructibleSystem {
         const isPark = bx >= -1 && bx <= 0 && bz >= 1 && bz <= 2;
 
         // Fire hydrants on selected downtown sidewalk corners
-        if ((Math.abs(bx + bz) % 2 === 0) && !isPark) {
+        if (Math.abs(bx + bz) % 2 === 0 && !isPark) {
           addProp('hydrant', ox + halfRoad + 1.5, sidewalkY, oz + halfRoad + 5.2, 0);
         }
 
@@ -386,8 +422,7 @@ export class DestructibleSystem {
     legRGeo.translate(2.3, 1.1, 0);
     const frameGeo = new THREE.BoxGeometry(6.6, 3.55, 0.24);
     frameGeo.translate(0, 2.45, 0);
-    const structureGeo =
-      mergeGeometries([legLGeo, legRGeo, frameGeo], false) ?? frameGeo;
+    const structureGeo = mergeGeometries([legLGeo, legRGeo, frameGeo], false) ?? frameGeo;
     legLGeo.dispose();
     legRGeo.dispose();
     if (structureGeo !== frameGeo) frameGeo.dispose();
@@ -560,10 +595,7 @@ export class DestructibleSystem {
         const dx = p.x - playerPos.x;
         const dz = p.z - playerPos.z;
         const hitDist = carRadius + p.radius;
-        if (
-          dx * dx + dz * dz < hitDist * hitDist &&
-          Math.abs(playerPos.y - (p.y + 0.6)) < 2.2
-        ) {
+        if (dx * dx + dz * dz < hitDist * hitDist && Math.abs(playerPos.y - (p.y + 0.6)) < 2.2) {
           const dist = Math.max(0.05, Math.hypot(dx, dz));
           const nx = dx / dist;
           const nz = dz / dist;

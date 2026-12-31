@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SHADOW_MAP_SIZES, ShadowQuality } from '../game/settings';
+import { SHADOW_MAP_SIZES, type ShadowQuality } from '../game/settings';
 import type { WeatherAtmosphere } from './weather';
 
 export class SkySystem {
@@ -260,9 +260,18 @@ export class SkySystem {
     this.nightFactor = 1 - dayFactor;
 
     // Blend gradient sky colors smoothly across Day -> Golden Sunset -> Moonlit Night
-    this.tmpTop.copy(this.nightTop).lerp(this.dayTop, dayFactor).lerp(this.sunsetTop, sunsetFactor * 0.75);
-    this.tmpHorizon.copy(this.nightHorizon).lerp(this.dayHorizon, dayFactor).lerp(this.sunsetHorizon, sunsetFactor * 0.85);
-    this.tmpBottom.copy(this.nightBottom).lerp(this.dayBottom, dayFactor).lerp(this.sunsetBottom, sunsetFactor * 0.7);
+    this.tmpTop
+      .copy(this.nightTop)
+      .lerp(this.dayTop, dayFactor)
+      .lerp(this.sunsetTop, sunsetFactor * 0.75);
+    this.tmpHorizon
+      .copy(this.nightHorizon)
+      .lerp(this.dayHorizon, dayFactor)
+      .lerp(this.sunsetHorizon, sunsetFactor * 0.85);
+    this.tmpBottom
+      .copy(this.nightBottom)
+      .lerp(this.dayBottom, dayFactor)
+      .lerp(this.sunsetBottom, sunsetFactor * 0.7);
 
     // Apply weather overcast/fog desaturation coherently across Day, Sunset & Night
     if (overcastFactor > 0.001 || fogFactor > 0.001 || snowFactor > 0.001) {
@@ -293,9 +302,7 @@ export class SkySystem {
 
     this.tmpSunDir.set(sunX, sunY, sunZ).normalize();
     this.skyUniforms.uSunDir.value.copy(this.tmpSunDir);
-    this.skyUniforms.uSunColor.value
-      .copy(this.daySun)
-      .lerp(this.sunsetSun, sunsetFactor * 0.9);
+    this.skyUniforms.uSunColor.value.copy(this.daySun).lerp(this.sunsetSun, sunsetFactor * 0.9);
     const baseSunGlow = Math.max(0, Math.min(1, (sunY + 0.14) / 0.3));
     this.skyUniforms.uSunGlow.value =
       baseSunGlow * (1 - overcastFactor * 0.88) * (1 - fogFactor * 0.55);
@@ -308,8 +315,7 @@ export class SkySystem {
 
     // Environment reflections stay vibrant in clear weather and dim smoothly in storms
     const baseEnv = 0.36 + dayFactor * 0.62 + sunsetFactor * 0.15;
-    this.scene.environmentIntensity =
-      baseEnv * (1 - overcastFactor * 0.42) + lightningFlash * 0.45;
+    this.scene.environmentIntensity = baseEnv * (1 - overcastFactor * 0.42) + lightningFlash * 0.45;
 
     // Texel-snap shadow anchor so shadows never shimmer when moving
     const snap = 2.0;
@@ -332,8 +338,7 @@ export class SkySystem {
       .lerp(this.sunsetSun, sunsetFactor * 0.8)
       .lerp(this.lightningColor, lightningFlash * 0.75);
     const baseSunIntensity = 0.72 + dayFactor * 1.55 + sunsetFactor * 0.25;
-    this.sunLight.intensity =
-      baseSunIntensity * (1 - overcastFactor * 0.56) + lightningFlash * 2.4;
+    this.sunLight.intensity = baseSunIntensity * (1 - overcastFactor * 0.56) + lightningFlash * 2.4;
 
     // Opposite fill light prevents black backsides on car & skyscrapers
     this.fillLight.position.set(

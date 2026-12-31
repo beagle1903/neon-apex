@@ -123,7 +123,9 @@ describe('AmbientLifeSystem — Smarter Traffic, Horns & Highways (T-09/T-10/T-1
     expect(slowRes.nearMissCount).toBe(0);
 
     // 2. Passing closely at high speed (~144 km/h = 40 m/s) past closest approach without colliding awards 1 near-miss
-    const afterSlow = ambient.getActiveTrafficSnapshot().find((c) => c.route === 'city' && c.axis === 'z' && c.kind !== 'bus')!;
+    const afterSlow = ambient
+      .getActiveTrafficSnapshot()
+      .find((c) => c.route === 'city' && c.axis === 'z' && c.kind !== 'bus')!;
     const fastPos = new THREE.Vector3(afterSlow.x + 4.1, afterSlow.y + 0.8, afterSlow.z - 1.0);
     const fastVel = new THREE.Vector3(0, 0, -40);
     const fastRes = ambient.update(0.016, 1.02, fastPos, fastVel);
@@ -143,7 +145,11 @@ describe('AmbientLifeSystem — Smarter Traffic, Horns & Highways (T-09/T-10/T-1
       .find((c) => c.route === 'city' && c.axis === 'z' && c.dir === 1 && c.kind !== 'bus')!;
     expect(headOnTarget).toBeDefined();
     // Frame A: approaching head-on inside 5.4m annulus (4.6m in front of southbound car, moving north at 40 m/s)
-    const approachPos = new THREE.Vector3(headOnTarget.x, headOnTarget.y + 0.8, headOnTarget.z + 4.6);
+    const approachPos = new THREE.Vector3(
+      headOnTarget.x,
+      headOnTarget.y + 0.8,
+      headOnTarget.z + 4.6
+    );
     const approachVel = new THREE.Vector3(0, 0, -40);
     const approachRes = ambient.update(0.016, 2.0, approachPos, approachVel);
     expect(approachRes.bumpImpact).toBe(0);

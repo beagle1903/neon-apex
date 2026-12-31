@@ -1,6 +1,6 @@
 import { CITY_CIRCUIT_CHECKPOINTS, CITY_CONFIG } from '../world/cityData';
 import { getCanyonRoadCenterZ, getRoadCenterX } from '../world/worldData';
-import { TrafficPoint } from '../world/ambientLife';
+import type { TrafficPoint } from '../world/ambientLife';
 import type { MinimapMissionOverlay } from '../game/missions';
 import type { MinimapPoliceOverlay } from '../world/policeSystem';
 
@@ -55,7 +55,12 @@ export class Minimap {
 
     // 1. Coastal Bay Water
     ctx.fillStyle = '#0e4c6b';
-    ctx.fillRect(-1200, CITY_CONFIG.BAY_END_Z, 2400, CITY_CONFIG.BAY_START_Z - CITY_CONFIG.BAY_END_Z);
+    ctx.fillRect(
+      -1200,
+      CITY_CONFIG.BAY_END_Z,
+      2400,
+      CITY_CONFIG.BAY_START_Z - CITY_CONFIG.BAY_END_Z
+    );
 
     // 2. City Plateau footprint
     ctx.fillStyle = '#1e293b';
@@ -117,9 +122,7 @@ export class Minimap {
     const missionActive = Boolean(missionOverlay?.activeTarget);
 
     // 6. City Circuit Track loop (dimmed during active missions so GPS route pops)
-    ctx.strokeStyle = missionActive
-      ? 'rgba(56, 189, 248, 0.24)'
-      : 'rgba(56, 189, 248, 0.85)';
+    ctx.strokeStyle = missionActive ? 'rgba(56, 189, 248, 0.24)' : 'rgba(56, 189, 248, 0.85)';
     ctx.lineWidth = missionActive ? 7 : 10;
     ctx.lineJoin = 'round';
     ctx.beginPath();
@@ -170,7 +173,10 @@ export class Minimap {
 
     // 7.5 Live nearby traffic blips on radar
     for (const t of traffic) {
-      if (Math.abs(t.x - playerX) > this.worldRadius || Math.abs(t.z - playerZ) > this.worldRadius) {
+      if (
+        Math.abs(t.x - playerX) > this.worldRadius ||
+        Math.abs(t.z - playerZ) > this.worldRadius
+      ) {
         continue;
       }
       ctx.fillStyle = t.isBus ? '#38bdf8' : 'rgba(226, 232, 240, 0.72)';
