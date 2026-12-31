@@ -72,6 +72,7 @@ export class Hud {
   private readonly driftBannerEl: HTMLElement;
   private readonly toastEl: HTMLElement;
   private readonly controlsEl: HTMLElement;
+  private readonly vehicleBadgeEl: HTMLElement;
   private readonly camBadgeEl: HTMLElement;
   private readonly audioBadgeEl: HTMLElement;
 
@@ -127,6 +128,7 @@ export class Hud {
     this.driftBannerEl = document.getElementById('hud-drift')!;
     this.toastEl = document.getElementById('hud-toast')!;
     this.controlsEl = document.getElementById('hud-controls')!;
+    this.vehicleBadgeEl = document.getElementById('hud-vehicle')!;
     this.camBadgeEl = document.getElementById('hud-cam')!;
     this.audioBadgeEl = document.getElementById('hud-audio')!;
 
@@ -238,6 +240,7 @@ export class Hud {
       this.fpsEl.dataset.drawCalls = String(drawCalls);
       this.fpsEl.dataset.geometries = String(geometries);
     }
+    this.vehicleBadgeEl.textContent = `VEH: ${car.spec.shortLabel} [B]`;
     this.camBadgeEl.textContent = `CAM: ${camMode.toUpperCase()}`;
     this.audioBadgeEl.textContent = muted ? 'AUDIO: OFF' : 'AUDIO: ON';
 

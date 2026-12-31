@@ -1,3 +1,5 @@
+import { type VehicleId, isVehicleId } from '../vehicle/vehicleSpecs';
+
 export type GraphicsPreset = 'low' | 'medium' | 'high' | 'custom';
 export type NamedGraphicsPreset = 'low' | 'medium' | 'high';
 export type ShadowQuality = 'off' | 'low' | 'high';
@@ -14,6 +16,7 @@ export interface GameSettings {
   pedestrianDensity: DensityLevel;
   weatherDensity: DensityLevel;
   policeEnabled: boolean;
+  vehicleModel: VehicleId;
 }
 
 export type SettingsListener = (settings: Readonly<GameSettings>) => void;
@@ -30,7 +33,7 @@ export const SHADOW_MAP_SIZES: Record<ShadowQuality, number> = {
   high: 2048,
 };
 
-type GraphicsFields = Omit<GameSettings, 'preset' | 'policeEnabled'>;
+type GraphicsFields = Omit<GameSettings, 'preset' | 'policeEnabled' | 'vehicleModel'>;
 
 export const GRAPHICS_PRESETS: Record<NamedGraphicsPreset, GraphicsFields> = {
   low: {
@@ -63,6 +66,7 @@ export const DEFAULT_SETTINGS: Readonly<GameSettings> = Object.freeze({
   preset: 'high',
   ...GRAPHICS_PRESETS.high,
   policeEnabled: true,
+  vehicleModel: 'sports',
 });
 
 const STORAGE_KEY = 'neon-apex:settings:v1';
@@ -122,6 +126,10 @@ function sanitizeSettings(raw: unknown): GameSettings {
   const policeEnabled =
     typeof obj.policeEnabled === 'boolean' ? obj.policeEnabled : DEFAULT_SETTINGS.policeEnabled;
 
+  const vehicleModel = isVehicleId(obj.vehicleModel)
+    ? obj.vehicleModel
+    : DEFAULT_SETTINGS.vehicleModel;
+
   const graphics: GraphicsFields = {
     shadowQuality,
     viewRadius,
@@ -135,6 +143,7 @@ function sanitizeSettings(raw: unknown): GameSettings {
     preset: inferPreset(graphics),
     ...graphics,
     policeEnabled,
+    vehicleModel,
   };
 }
 
@@ -156,6 +165,7 @@ export class SettingsStore {
       preset,
       ...fields,
       policeEnabled: this.current.policeEnabled,
+      vehicleModel: this.current.vehicleModel,
     };
     this.persistAndNotify();
   }

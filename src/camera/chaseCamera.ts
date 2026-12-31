@@ -194,19 +194,20 @@ export class ChaseCamera {
   update(camera: THREE.PerspectiveCamera, car: CarPhysics, dt: number): void {
     const fwd = car.getForward(this.tmpFwd);
     const right = car.getRight(this.tmpRight);
+    const camSpec = car.spec.camera;
     const isHood = this.mode === 'hood' && !car.isSubmerged;
     const anchorY = car.isSubmerged
       ? Math.max(car.position.y, car.submergedWaterY)
       : car.position.y;
-    this.anchorPos.set(car.position.x, anchorY + 1.35, car.position.z);
+    this.anchorPos.set(car.position.x, anchorY + camSpec.occlusionAnchorY, car.position.z);
 
     if (this.mode === 'showcase') {
       this.orbitAngle += dt * 0.52;
-      const radius = 5.4;
+      const radius = camSpec.showcaseRadius;
       const angle = car.yaw + this.orbitAngle;
       this.desiredPos.set(
         car.position.x + Math.sin(angle) * radius,
-        car.position.y + 1.55,
+        car.position.y + camSpec.showcaseHeight,
         car.position.z + Math.cos(angle) * radius
       );
       const s = sampleSurface(this.desiredPos.x, this.desiredPos.z);
@@ -216,17 +217,20 @@ export class ChaseCamera {
       }
       this.desiredLook.set(
         car.position.x,
-        Math.max(car.position.y + 0.35, car.isSubmerged ? car.submergedWaterY - 0.5 : -Infinity),
+        Math.max(
+          car.position.y + camSpec.showcaseLookY,
+          car.isSubmerged ? car.submergedWaterY - 0.5 : -Infinity
+        ),
         car.position.z
       );
     } else if (isHood) {
-      this.desiredPos.copy(car.position).addScaledVector(fwd, 0.35);
-      this.desiredPos.y += 1.25;
+      this.desiredPos.copy(car.position).addScaledVector(fwd, camSpec.hoodForward);
+      this.desiredPos.y += camSpec.hoodHeight;
       this.desiredLook.copy(car.position).addScaledVector(fwd, 28);
-      this.desiredLook.y += 0.85;
+      this.desiredLook.y += camSpec.hoodLookY;
     } else {
-      const dist = this.mode === 'far' ? 12.5 : 8.2;
-      const height = this.mode === 'far' ? 5.2 : 3.35;
+      const dist = this.mode === 'far' ? camSpec.farDist : camSpec.chaseDist;
+      const height = this.mode === 'far' ? camSpec.farHeight : camSpec.chaseHeight;
       const steerLead = -car.steerAngle * 2.2;
 
       this.desiredPos
@@ -248,9 +252,9 @@ export class ChaseCamera {
 
       this.desiredLook
         .copy(car.position)
-        .addScaledVector(fwd, car.isSubmerged ? 1.5 : 6.5)
+        .addScaledVector(fwd, car.isSubmerged ? 1.5 : camSpec.chaseLookAhead)
         .addScaledVector(right, steerLead * 0.35);
-      this.desiredLook.y += car.isSubmerged ? 0.25 : 1.05;
+      this.desiredLook.y += car.isSubmerged ? 0.25 : camSpec.chaseLookY;
     }
 
     const nearbyColliders = isHood

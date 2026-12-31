@@ -7,11 +7,13 @@ import type {
   ShadowQuality,
   ViewRadiusOption,
 } from '../game/settings';
+import type { VehicleId } from '../vehicle/vehicleSpecs';
 
 export class SettingsMenu {
   private readonly dialog: HTMLDialogElement;
   private readonly fpsEl: HTMLElement;
   private readonly presetBadgeEl: HTMLElement;
+  private readonly vehicleButtons: HTMLButtonElement[];
   private readonly presetButtons: HTMLButtonElement[];
   private readonly shadowButtons: HTMLButtonElement[];
   private readonly viewRadiusButtons: HTMLButtonElement[];
@@ -40,6 +42,9 @@ export class SettingsMenu {
     this.dialog = document.getElementById('settings-dialog') as HTMLDialogElement;
     this.fpsEl = document.getElementById('settings-fps')!;
     this.presetBadgeEl = document.getElementById('settings-preset-badge')!;
+    this.vehicleButtons = Array.from(
+      this.dialog.querySelectorAll<HTMLButtonElement>('[data-setting="vehicleModel"]')
+    );
     this.presetButtons = Array.from(
       this.dialog.querySelectorAll<HTMLButtonElement>('[data-setting="preset"]')
     );
@@ -148,6 +153,12 @@ export class SettingsMenu {
     this.closeBtn.addEventListener('click', () => this.close());
     this.resetBtn.addEventListener('click', () => this.store.resetDefaults());
 
+    for (const btn of this.vehicleButtons) {
+      btn.addEventListener('click', () => {
+        this.store.update({ vehicleModel: btn.dataset.value as VehicleId });
+      });
+    }
+
     for (const btn of this.presetButtons) {
       btn.addEventListener('click', () => {
         const val = btn.dataset.value as NamedGraphicsPreset;
@@ -208,6 +219,7 @@ export class SettingsMenu {
     this.presetBadgeEl.textContent = s.preset.toUpperCase();
     this.presetBadgeEl.classList.toggle('is-custom', s.preset === 'custom');
 
+    this.setActiveGroup(this.vehicleButtons, s.vehicleModel);
     this.setActiveGroup(this.presetButtons, s.preset);
     this.setActiveGroup(this.shadowButtons, s.shadowQuality);
     this.setActiveGroup(this.viewRadiusButtons, String(s.viewRadius));

@@ -9,6 +9,7 @@ export interface CarTextureSet {
   tireTreadBump: THREE.CanvasTexture;
   plateMap: THREE.CanvasTexture;
   dashMap: THREE.CanvasTexture;
+  busDestMap: THREE.CanvasTexture;
 }
 
 function createCarbonTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
@@ -294,6 +295,40 @@ function createDashTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function createBusDestinationTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 96;
+  const ctx = c.getContext('2d')!;
+
+  ctx.fillStyle = '#070b12';
+  ctx.fillRect(0, 0, 512, 96);
+
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, 504, 88);
+
+  // Route number amber block
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(14, 14, 88, 68);
+  ctx.fillStyle = '#090d16';
+  ctx.font = '900 44px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('01', 58, 50);
+
+  // Glowing amber LED destination text
+  ctx.fillStyle = '#fbbf24';
+  ctx.font = '900 34px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText('NEO METRO EXP', 118, 49);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 export function createCarTextures(): CarTextureSet {
   const carbon = createCarbonTextures();
   return {
@@ -305,5 +340,6 @@ export function createCarTextures(): CarTextureSet {
     tireTreadBump: createTireTreadBump(),
     plateMap: createPlateTexture(),
     dashMap: createDashTexture(),
+    busDestMap: createBusDestinationTexture(),
   };
 }

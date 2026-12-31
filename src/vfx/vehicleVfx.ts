@@ -36,14 +36,17 @@ export class VehicleVfxController {
       return;
     }
 
+    const vfx = car.spec.vfx;
+    const wheelR = car.spec.wheelRadius;
+
     // Progressive engine hood smoke & fire sparks based on damage %
     const smokeInterval = (car.isWrecked ? 0.04 : 0.075) / vfxScale;
     if (car.damage >= 35 && this.smokeTimer >= smokeInterval) {
       this.smokeTimer = 0;
       const fwd = car.getForward(this.tmpForward);
-      const hoodX = car.position.x + fwd.x * 1.15;
-      const hoodY = car.position.y + 0.72;
-      const hoodZ = car.position.z + fwd.z * 1.15;
+      const hoodX = car.position.x + fwd.x * vfx.hoodSmokeForward;
+      const hoodY = car.position.y + vfx.hoodSmokeY;
+      const hoodZ = car.position.z + fwd.z * vfx.hoodSmokeForward;
       const severe = car.damage >= 70;
 
       particles.spawnPuff(
@@ -102,11 +105,13 @@ export class VehicleVfxController {
       const speedNorm = Math.min(1, (car.speedKmh - 24) / 140);
       const sprayIntensity = sprayStrength * (0.35 + speedNorm * 0.65);
       const backSpeed = Math.min(10, car.speedKmh * 0.055);
+      const sprayBack = wheelR * 0.875;
+      const sprayDrop = wheelR * 0.55;
       if (rearL.grounded) {
         particles.spawnTireSpray(
-          rearL.worldPos.x - fwd.x * 0.35,
-          rearL.worldPos.y - 0.22,
-          rearL.worldPos.z - fwd.z * 0.35,
+          rearL.worldPos.x - fwd.x * sprayBack,
+          rearL.worldPos.y - sprayDrop,
+          rearL.worldPos.z - fwd.z * sprayBack,
           -fwd.x * backSpeed,
           0.35 + speedNorm * 0.85,
           -fwd.z * backSpeed,
@@ -116,9 +121,9 @@ export class VehicleVfxController {
       }
       if (rearR.grounded) {
         particles.spawnTireSpray(
-          rearR.worldPos.x - fwd.x * 0.35,
-          rearR.worldPos.y - 0.22,
-          rearR.worldPos.z - fwd.z * 0.35,
+          rearR.worldPos.x - fwd.x * sprayBack,
+          rearR.worldPos.y - sprayDrop,
+          rearR.worldPos.z - fwd.z * sprayBack,
           -fwd.x * backSpeed,
           0.35 + speedNorm * 0.85,
           -fwd.z * backSpeed,
@@ -158,10 +163,11 @@ export class VehicleVfxController {
         );
       } else if (car.isDrifting) {
         const smokeColor = onOffroad ? 0xc2b280 : 0xe2e8f0;
+        const tireBottomDrop = wheelR * 0.45;
         if (rearL.grounded) {
           particles.spawnPuff(
             rearL.worldPos.x,
-            rearL.worldPos.y - 0.18,
+            rearL.worldPos.y - tireBottomDrop,
             rearL.worldPos.z,
             (Math.random() - 0.5) * 1.5,
             0.8 + Math.random() * 0.8,
@@ -175,7 +181,7 @@ export class VehicleVfxController {
         if (rearR.grounded) {
           particles.spawnPuff(
             rearR.worldPos.x,
-            rearR.worldPos.y - 0.18,
+            rearR.worldPos.y - tireBottomDrop,
             rearR.worldPos.z,
             (Math.random() - 0.5) * 1.5,
             0.8 + Math.random() * 0.8,
@@ -191,7 +197,7 @@ export class VehicleVfxController {
         if (w.grounded) {
           particles.spawnPuff(
             w.worldPos.x,
-            w.worldPos.y - 0.2,
+            w.worldPos.y - wheelR * 0.5,
             w.worldPos.z,
             (Math.random() - 0.5) * 1.2,
             0.6 + Math.random() * 0.6,
@@ -207,9 +213,9 @@ export class VehicleVfxController {
       if (car.isBoosting) {
         const fwd = car.getForward(this.tmpForward);
         particles.spawnEmissive(
-          car.position.x - fwd.x * 2.2,
-          car.position.y - 0.05,
-          car.position.z - fwd.z * 2.2,
+          car.position.x - fwd.x * vfx.exhaustBack,
+          car.position.y + vfx.exhaustY,
+          car.position.z - fwd.z * vfx.exhaustBack,
           -fwd.x * 7.5 + (Math.random() - 0.5) * 1.8,
           0.35,
           -fwd.z * 7.5 + (Math.random() - 0.5) * 1.8,
@@ -225,11 +231,22 @@ export class VehicleVfxController {
 
     if (car.isDrifting && this.skidTimer >= 0.03) {
       this.skidTimer = 0;
+      const skidDrop = wheelR * 0.8;
       if (rearL.grounded) {
-        particles.addSkidMark(rearL.worldPos.x, rearL.worldPos.y - 0.32, rearL.worldPos.z, car.yaw);
+        particles.addSkidMark(
+          rearL.worldPos.x,
+          rearL.worldPos.y - skidDrop,
+          rearL.worldPos.z,
+          car.yaw
+        );
       }
       if (rearR.grounded) {
-        particles.addSkidMark(rearR.worldPos.x, rearR.worldPos.y - 0.32, rearR.worldPos.z, car.yaw);
+        particles.addSkidMark(
+          rearR.worldPos.x,
+          rearR.worldPos.y - skidDrop,
+          rearR.worldPos.z,
+          car.yaw
+        );
       }
     }
   }
@@ -244,10 +261,11 @@ export class VehicleVfxController {
       2,
       Math.round(Math.min(16, 6 + Math.round(impact * 10)) * densityScale)
     );
+    const sparkY = car.spec.vfx.sparkY;
     for (let i = 0; i < sparkCount; i++) {
       particles.spawnEmissive(
         car.position.x,
-        car.position.y + 0.15,
+        car.position.y + sparkY,
         car.position.z,
         (Math.random() - 0.5) * 13,
         2.6 + Math.random() * 5.2,

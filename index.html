@@ -28,6 +28,7 @@
           <span id="hud-billboards" class="badge billboard-badge">SMASH 0/18</span>
           <span id="hud-missions" class="badge mission-badge">MISSIONS 0/6 [J]</span>
           <span id="hud-police-badge" class="badge police-badge">POLICE: ON [P]</span>
+          <span id="hud-vehicle" class="badge vehicle-badge">VEH: GT3 [B]</span>
           <span id="hud-cam" class="badge">CAM: CHASE</span>
           <span id="hud-audio" class="badge">AUDIO: ON</span>
           <span id="hud-fps" class="badge muted">60 FPS</span>
@@ -123,6 +124,7 @@
           <kbd>SHIFT</kbd><span>Turbo Boost</span>
           <kbd>1 / 2 / 3 / 4</kbd><span>City / Bridge / Alps / Canyon</span>
           <kbd>C</kbd><span>Camera Mode</span>
+          <kbd>B</kbd><span>Switch Vehicle</span>
           <kbd>V</kbd><span>Change Car Paint</span>
           <kbd>T</kbd><span>Time of Day</span>
           <kbd>G</kbd><span>Cycle Weather</span>
@@ -194,6 +196,16 @@
       </div>
 
       <div class="settings-body">
+        <section class="settings-section">
+          <div class="settings-section-label">GARAGE — PLAYER VEHICLE [B]</div>
+          <div class="segmented-row preset-row">
+            <button type="button" class="seg-btn" data-setting="vehicleModel" data-value="sports">Apex GT3</button>
+            <button type="button" class="seg-btn" data-setting="vehicleModel" data-value="suv">Curved SUV</button>
+            <button type="button" class="seg-btn" data-setting="vehicleModel" data-value="truck">Truck</button>
+            <button type="button" class="seg-btn" data-setting="vehicleModel" data-value="bus">Metro Bus</button>
+          </div>
+        </section>
+
         <section class="settings-section">
           <div class="settings-section-label">GRAPHICS PRESET</div>
           <div class="segmented-row preset-row">

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CarPhysics } from './carPhysics';
+import { VEHICLE_SPECS } from './vehicleSpecs';
 import { CITY_CONFIG, LANDMARK_CYLINDER_COLLIDERS } from '../world/cityData';
 import {
   POND_WATER_Y,
@@ -313,5 +314,64 @@ describe('CarPhysics — Urban/Harbor Landmark Colliders & Bridge Approach Guard
       expect(car.position.x).toBeLessThanOrEqual(CITY_CONFIG.BRIDGE_HALF_WIDTH - 1.49);
       expect(car.isSubmerged).toBe(false);
     }
+  });
+});
+
+describe('CarPhysics — Switchable Vehicle Specs & Handling (#54)', () => {
+  it('updates wheel offsets, ride height, and collision footprint when switching vehicles live', () => {
+    const car = new CarPhysics('sports');
+    car.teleportTo(0, 18, 0);
+    const groundY = sampleSurface(0, 18).height;
+
+    expect(car.getRideHeight()).toBe(VEHICLE_SPECS.sports.rideHeight);
+
+    car.setVehicle('truck');
+    expect(car.vehicleId).toBe('truck');
+    expect(car.getRideHeight()).toBe(VEHICLE_SPECS.truck.rideHeight);
+    expect(car.position.y).toBeCloseTo(groundY + VEHICLE_SPECS.truck.rideHeight, 2);
+    expect(car.wheels[0].localOffset.z).toBe(VEHICLE_SPECS.truck.frontAxleZ);
+    expect(car.wheels[2].localOffset.z).toBe(VEHICLE_SPECS.truck.rearAxleZ);
+
+    car.setVehicle('bus');
+    expect(car.vehicleId).toBe('bus');
+    expect(car.wheels[2].localOffset.z - car.wheels[0].localOffset.z).toBeGreaterThan(5.0);
+
+    // Larger collision radius on Bus resolves prop impacts further out than Sports coupe
+    const prop: PropCollider = {
+      x: 0,
+      z: 14.0,
+      baseY: 0,
+      topY: 12,
+      radius: 1.0,
+      kind: 'rock',
+    };
+    car.teleportTo(0, 18, 0);
+    car.velocity.set(0, 0, -24);
+    car.update(0.05, IDLE_CONTROLS, [prop]);
+    const busClearance = car.position.z - prop.z;
+    expect(busClearance).toBeGreaterThanOrEqual(
+      VEHICLE_SPECS.bus.collisionRadius + prop.radius - 0.05
+    );
+  });
+
+  it('gives Sports GT3 faster acceleration and higher top speed than Metro Bus', () => {
+    const runSprint = (id: 'sports' | 'suv' | 'truck' | 'bus') => {
+      const car = new CarPhysics(id);
+      car.teleportTo(0, 18, 0);
+      for (let i = 0; i < 120; i++) {
+        car.update(0.05, { throttle: 1, steer: 0, handbrake: false, boost: false });
+      }
+      return car.speedKmh;
+    };
+
+    const sportsSpeed = runSprint('sports');
+    const suvSpeed = runSprint('suv');
+    const truckSpeed = runSprint('truck');
+    const busSpeed = runSprint('bus');
+
+    expect(sportsSpeed).toBeGreaterThan(suvSpeed);
+    expect(suvSpeed).toBeGreaterThan(truckSpeed);
+    expect(truckSpeed).toBeGreaterThan(busSpeed);
+    expect(busSpeed).toBeGreaterThan(95);
   });
 });
