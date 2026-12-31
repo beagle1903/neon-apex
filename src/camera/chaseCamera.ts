@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { CarPhysics } from '../vehicle/carPhysics';
+import type { CarPhysics } from '../vehicle/carPhysics';
 import { sampleSurface } from '../world/worldData';
-import { BoxCollider, getNearbyBuildingColliders } from '../world/cityData';
+import { type BoxCollider, getNearbyBuildingColliders } from '../world/cityData';
 
 export type CameraMode = 'chase' | 'far' | 'hood' | 'showcase';
 
@@ -195,7 +195,9 @@ export class ChaseCamera {
     const fwd = car.getForward(this.tmpFwd);
     const right = car.getRight(this.tmpRight);
     const isHood = this.mode === 'hood' && !car.isSubmerged;
-    const anchorY = car.isSubmerged ? Math.max(car.position.y, car.submergedWaterY) : car.position.y;
+    const anchorY = car.isSubmerged
+      ? Math.max(car.position.y, car.submergedWaterY)
+      : car.position.y;
     this.anchorPos.set(car.position.x, anchorY + 1.35, car.position.z);
 
     if (this.mode === 'showcase') {

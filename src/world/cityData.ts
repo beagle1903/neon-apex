@@ -243,7 +243,7 @@ export function getBlockBuildings(bx: number, bz: number): BuildingBox[] {
 
     const minH = 18 + coreFactor * 36;
     const maxH = 42 + coreFactor * 145;
-    const height = (minH + Math.pow(hSeed, 1.35) * (maxH - minH)) * heightScale;
+    const height = (minH + hSeed ** 1.35 * (maxH - minH)) * heightScale;
 
     const style = BUILDING_STYLES[Math.floor(sSeed * BUILDING_STYLES.length)];
     const accentColor = NEON_ACCENTS[Math.floor(aSeed * NEON_ACCENTS.length)];

@@ -19,7 +19,7 @@ export const TRAFFIC_LIGHT_CONFIG = {
 } as const;
 
 export function getIntersectionParity(ix: number, iz: number): 0 | 1 {
-  return (((ix + iz) & 1) as 0 | 1);
+  return ((ix + iz) & 1) as 0 | 1;
 }
 
 export function getPhaseSignals(time: number, parity: 0 | 1 = 0): IntersectionSignals {

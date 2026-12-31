@@ -20,7 +20,9 @@ function createMockStorage() {
 
 describe('DestructibleSystem — Roadside Props, Hydrants & Bonus Billboards (T-12/T-13/T-14)', () => {
   beforeEach(() => {
-    (globalThis as unknown as { window?: { localStorage: ReturnType<typeof createMockStorage> } }).window = {
+    (
+      globalThis as unknown as { window?: { localStorage: ReturnType<typeof createMockStorage> } }
+    ).window = {
       localStorage: createMockStorage(),
     };
   });

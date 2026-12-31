@@ -435,7 +435,20 @@ export class ParticleSystem {
         );
       } else {
         // Soft dust/confetti burst in the volumetric pool
-        this.spawnPuff(px, py, pz, vx * 0.7, vy * 0.7, vz * 0.7, color, 0.38, 1.05, 0.75, 0.55, -2.5);
+        this.spawnPuff(
+          px,
+          py,
+          pz,
+          vx * 0.7,
+          vy * 0.7,
+          vz * 0.7,
+          color,
+          0.38,
+          1.05,
+          0.75,
+          0.55,
+          -2.5
+        );
       }
     }
   }
@@ -514,7 +527,7 @@ export class ParticleSystem {
       const easeOut = 1 - (1 - t) * (1 - t);
       const scale = p.startScale + (p.endScale - p.startScale) * easeOut;
       const fadeIn = Math.min(1, t / 0.14);
-      const fadeOut = Math.pow(Math.max(0, 1 - t), 1.35);
+      const fadeOut = Math.max(0, 1 - t) ** 1.35;
       this.softAlphaArray[i] = p.peakAlpha * fadeIn * fadeOut;
 
       this.dummy.position.copy(p.pos);
@@ -578,7 +591,7 @@ export class ParticleSystem {
 
       // Additive fade: multiplying color smoothly to 0 dissolves cleanly to transparent
       const fadeIn = Math.min(1, t / 0.07);
-      const fadeOut = Math.pow(Math.max(0, 1 - t), 1.45);
+      const fadeOut = Math.max(0, 1 - t) ** 1.45;
       this.tmpColor.copy(p.color).multiplyScalar(p.peakAlpha * fadeIn * fadeOut);
       this.emissiveMesh.setColorAt(i, this.tmpColor);
     }

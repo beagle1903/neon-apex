@@ -12,7 +12,7 @@ body {
   height: 100%;
   overflow: hidden;
   background: #0a1026;
-  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   user-select: none;
 }
 
@@ -376,7 +376,9 @@ canvas#game {
 .pursuit-banner {
   opacity: 0;
   transform: translateY(-6px) scale(0.92);
-  transition: opacity 0.2s ease, transform 0.2s ease;
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s ease;
   font-size: 28px;
   font-weight: 900;
   letter-spacing: 0.12em;
@@ -418,7 +420,9 @@ canvas#game {
   flex-direction: column;
   gap: 8px;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
-  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
 }
 
 .mission-panel[hidden] {
@@ -603,10 +607,6 @@ canvas#game {
   width: 260px;
 }
 
-.hud-top-right.collapsed .controls-grid {
-  display: none;
-}
-
 .controls-title {
   display: flex;
   justify-content: space-between;
@@ -617,10 +617,6 @@ canvas#game {
   margin-bottom: 8px;
 }
 
-.hud-top-right.collapsed .controls-title {
-  margin-bottom: 0;
-}
-
 .controls-grid {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -628,6 +624,14 @@ canvas#game {
   align-items: center;
   font-size: 11.5px;
   color: #e2e8f0;
+}
+
+.hud-top-right.collapsed .controls-title {
+  margin-bottom: 0;
+}
+
+.hud-top-right.collapsed .controls-grid {
+  display: none;
 }
 
 kbd {
@@ -659,7 +663,9 @@ kbd {
 .toast {
   opacity: 0;
   transform: translateY(8px) scale(0.95);
-  transition: opacity 0.18s ease, transform 0.18s ease;
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
   font-weight: 900;
   letter-spacing: 0.08em;
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.65);
@@ -804,8 +810,12 @@ kbd {
 }
 
 @keyframes damagePulse {
-  from { opacity: 0.75; }
-  to { opacity: 1; }
+  from {
+    opacity: 0.75;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .bar-label {
@@ -930,7 +940,9 @@ kbd {
   cursor: pointer;
   display: grid;
   place-items: center;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
 }
 
 .settings-icon-btn:hover {
@@ -996,7 +1008,9 @@ kbd {
   background: rgba(255, 255, 255, 0.08);
   color: #e2e8f0;
   cursor: pointer;
-  transition: background 0.14s ease, color 0.14s ease;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease;
 }
 
 .btn-inline:hover {
@@ -1014,16 +1028,6 @@ kbd {
   border: 1px solid rgba(255, 255, 255, 0.1);
 }
 
-.preset-row {
-  width: 100%;
-}
-
-.preset-row .seg-btn {
-  flex: 1;
-  padding: 7px 10px;
-  font-size: 12px;
-}
-
 .seg-btn {
   border: none;
   border-radius: 7px;
@@ -1035,7 +1039,19 @@ kbd {
   background: transparent;
   color: #94a3b8;
   cursor: pointer;
-  transition: background 0.14s ease, color 0.14s ease;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease;
+}
+
+.preset-row {
+  width: 100%;
+}
+
+.preset-row .seg-btn {
+  flex: 1;
+  padding: 7px 10px;
+  font-size: 12px;
 }
 
 .seg-btn:hover {
@@ -1094,7 +1110,7 @@ kbd {
 }
 
 .toggle-track::after {
-  content: '';
+  content: "";
   position: absolute;
   top: 2px;
   left: 2px;
@@ -1138,7 +1154,9 @@ kbd {
   padding: 9px 16px;
   border-radius: 10px;
   cursor: pointer;
-  transition: filter 0.15s ease, background 0.15s ease;
+  transition:
+    filter 0.15s ease,
+    background 0.15s ease;
 }
 
 .btn-secondary {

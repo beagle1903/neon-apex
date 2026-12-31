@@ -77,7 +77,9 @@ export class MissionMenu {
     if (!('closedBy' in HTMLDialogElement.prototype)) {
       const isOutside = (e: PointerEvent): boolean => {
         const r = this.dialog.getBoundingClientRect();
-        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+        return (
+          e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom
+        );
       };
       let pressedOutside = false;
       this.dialog.addEventListener('pointerdown', (e) => {

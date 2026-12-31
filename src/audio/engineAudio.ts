@@ -27,7 +27,9 @@ export class EngineAudio {
       return;
     }
 
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
 
     try {
@@ -200,7 +202,14 @@ export class EngineAudio {
     policeSirenIntensity = 0,
     policeSirenUrgency = 0
   ): void {
-    if (!this.initialized || !this.ctx || !this.osc1 || !this.osc2 || !this.engineFilter || !this.engineGain) {
+    if (
+      !this.initialized ||
+      !this.ctx ||
+      !this.osc1 ||
+      !this.osc2 ||
+      !this.engineFilter ||
+      !this.engineGain
+    ) {
       return;
     }
 
@@ -218,7 +227,11 @@ export class EngineAudio {
     this.engineGain.gain.setTargetAtTime(gainTarget, now, 0.06);
 
     if (this.screechGain) {
-      const targetScreech = isSubmerged ? 0 : onAsphalt ? driftIntensity * 0.16 : driftIntensity * 0.04;
+      const targetScreech = isSubmerged
+        ? 0
+        : onAsphalt
+          ? driftIntensity * 0.16
+          : driftIntensity * 0.04;
       this.screechGain.gain.setTargetAtTime(targetScreech, now, 0.05);
     }
 
@@ -316,7 +329,8 @@ export class EngineAudio {
     const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const data = buf.getChannelData(0);
     for (let i = 0; i < len; i++) {
-      const env = Math.sin(Math.min(1, i / (len * 0.12)) * Math.PI * 0.5) * Math.exp(-i / (len * 0.32));
+      const env =
+        Math.sin(Math.min(1, i / (len * 0.12)) * Math.PI * 0.5) * Math.exp(-i / (len * 0.32));
       data[i] = (Math.random() * 2 - 1) * env;
     }
     const src = this.ctx.createBufferSource();

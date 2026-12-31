@@ -1,4 +1,4 @@
-import {
+import type {
   DensityLevel,
   GameSettings,
   MaxDprOption,
@@ -68,9 +68,7 @@ export class SettingsMenu {
       'settings-reset-billboards'
     ) as HTMLButtonElement;
     this.missionCountEl = document.getElementById('settings-mission-count')!;
-    this.resetMissionsBtn = document.getElementById(
-      'settings-reset-missions'
-    ) as HTMLButtonElement;
+    this.resetMissionsBtn = document.getElementById('settings-reset-missions') as HTMLButtonElement;
     this.resetBtn = document.getElementById('settings-reset') as HTMLButtonElement;
     this.resumeBtn = document.getElementById('settings-resume') as HTMLButtonElement;
     this.closeBtn = document.getElementById('settings-close') as HTMLButtonElement;
@@ -131,7 +129,9 @@ export class SettingsMenu {
     if (!('closedBy' in HTMLDialogElement.prototype)) {
       const isOutside = (e: PointerEvent): boolean => {
         const r = this.dialog.getBoundingClientRect();
-        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+        return (
+          e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom
+        );
       };
       let pressedOutside = false;
       this.dialog.addEventListener('pointerdown', (e) => {

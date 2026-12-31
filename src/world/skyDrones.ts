@@ -24,12 +24,7 @@ interface Bird {
   phase: number;
 }
 
-const ARM_ANGLES = [
-  Math.PI / 4,
-  (3 * Math.PI) / 4,
-  (5 * Math.PI) / 4,
-  (7 * Math.PI) / 4,
-] as const;
+const ARM_ANGLES = [Math.PI / 4, (3 * Math.PI) / 4, (5 * Math.PI) / 4, (7 * Math.PI) / 4] as const;
 
 export class SkyLifeSystem {
   readonly group = new THREE.Group();

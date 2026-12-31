@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { createRng, hash2D, smoothstep } from './noise';
 import {
   WORLD_CONFIG,
-  GateInfo,
-  RampInfo,
+  type GateInfo,
+  type RampInfo,
   getBiomeValue,
   getCanyonRoadCenterZ,
   getCanyonRoadSlopeZ,
@@ -15,7 +15,7 @@ import {
   getTerrainHeight,
 } from './worldData';
 import {
-  BuildingBox,
+  type BuildingBox,
   CITY_CONFIG,
   getBlockBuildings,
   isCentralParkBlock,
@@ -23,9 +23,9 @@ import {
   isOnCityPerimeterRoad,
   sampleCityGrid,
 } from './cityData';
-import { FacadeMaterialSet, createBuildingFacadeMaterials } from './windowTexture';
+import { type FacadeMaterialSet, createBuildingFacadeMaterials } from './windowTexture';
 import { createBillboardMaterials, createHelipadMaterial } from './billboardTextures';
-import { SignalColor, getPhaseSignals } from './trafficLights';
+import { type SignalColor, getPhaseSignals } from './trafficLights';
 import { applyRoadWeatherResponse, getRoadTextureSet } from './roadTextures';
 
 export type PropKind = 'tree' | 'rock' | 'cactus';
@@ -861,7 +861,13 @@ export class ChunkManager {
     }
 
     addBatch(this.cityRoadStraightGeo, this.cityRoadMat, cityRoadStraights, false, true);
-    addBatch(this.cityRoadIntersectionGeo, this.cityIntersectionMat, cityIntersections, false, true);
+    addBatch(
+      this.cityRoadIntersectionGeo,
+      this.cityIntersectionMat,
+      cityIntersections,
+      false,
+      true
+    );
     addBatch(this.unitBoxGeo, this.curbMat, curbs, false, true);
     addBatch(this.roadStripeGeo, this.yellowStripeMat, yellowStripes, false, true);
     addBatch(this.roadStripeGeo, this.whiteStripeMat, whiteStripes, false, true);
@@ -897,8 +903,16 @@ export class ChunkManager {
 
     if (parkTreeMats.length > 0) {
       const trunks = new THREE.InstancedMesh(this.trunkGeo, this.trunkMat, parkTreeMats.length);
-      const lower = new THREE.InstancedMesh(this.foliageLowerGeo, this.foliageMat, parkTreeMats.length);
-      const upper = new THREE.InstancedMesh(this.foliageUpperGeo, this.foliageMat, parkTreeMats.length);
+      const lower = new THREE.InstancedMesh(
+        this.foliageLowerGeo,
+        this.foliageMat,
+        parkTreeMats.length
+      );
+      const upper = new THREE.InstancedMesh(
+        this.foliageUpperGeo,
+        this.foliageMat,
+        parkTreeMats.length
+      );
       trunks.frustumCulled = false;
       lower.frustumCulled = false;
       upper.frustumCulled = false;
@@ -1151,7 +1165,10 @@ export class ChunkManager {
           batch.crowns.push(dummy.matrix.clone());
         } else {
           // Rooftop HVAC mechanical units on flat-topped towers
-          for (const [ox, oz] of [[-0.22, -0.18], [0.2, 0.22]]) {
+          for (const [ox, oz] of [
+            [-0.22, -0.18],
+            [0.2, 0.22],
+          ]) {
             dummy.position.set(b.x + b.width * ox, b.baseY + b.height, b.z + b.depth * oz);
             dummy.rotation.set(0, 0, 0);
             dummy.scale.set(Math.min(5, b.width * 0.24), 2.2, Math.min(4.2, b.depth * 0.22));
@@ -1220,8 +1237,7 @@ export class ChunkManager {
     const roadSurfaceY = CITY_CONFIG.GROUND_Y + 0.028;
     const markingY = CITY_CONFIG.GROUND_Y + 0.044;
     const straightLen = size - CITY_CONFIG.ROAD_WIDTH;
-    const isInsideParkInterior = (x: number, z: number) =>
-      x > -66 && x < 66 && z > 94 && z < 226;
+    const isInsideParkInterior = (x: number, z: number) => x > -66 && x < 66 && z > 94 && z < 226;
 
     const addIntersectionDetail = (ix: number, iz: number) => {
       if (isInsideParkInterior(ix, iz)) return;
@@ -1401,7 +1417,7 @@ export class ChunkManager {
     }
 
     // Dual-axis Cantilevered 3-Lens Intersection Traffic Signals at the NW corner of the block
-    const parity = (((cx + cz) & 1) as 0 | 1);
+    const parity = ((cx + cz) & 1) as 0 | 1;
     const tlX = originX + halfRoad + 1.4;
     const tlZ = originZ + halfRoad + 1.4;
 
@@ -1596,8 +1612,16 @@ export class ChunkManager {
     this.addMultiTierTrees(group, treeMatrices, treeColors);
 
     if (cactusMatrices.length > 0) {
-      const trunks = new THREE.InstancedMesh(this.cactusTrunkGeo, this.cactusMat, cactusMatrices.length);
-      const arms = new THREE.InstancedMesh(this.cactusArmGeo, this.cactusMat, cactusMatrices.length);
+      const trunks = new THREE.InstancedMesh(
+        this.cactusTrunkGeo,
+        this.cactusMat,
+        cactusMatrices.length
+      );
+      const arms = new THREE.InstancedMesh(
+        this.cactusArmGeo,
+        this.cactusMat,
+        cactusMatrices.length
+      );
       trunks.castShadow = true;
       const armOffset = new THREE.Matrix4().makeTranslation(0.65, 2.3, 0);
       const armRot = new THREE.Matrix4().makeRotationZ(-0.45);
@@ -1730,7 +1754,8 @@ export class ChunkManager {
     for (let i = 0; i <= steps; i++) {
       const frac = i / steps;
       const z = zStart + (zEnd - zStart) * frac;
-      const halfW = CITY_CONFIG.BRIDGE_HALF_WIDTH * (1 - frac) + (CITY_CONFIG.ROAD_WIDTH * 0.5) * frac;
+      const halfW =
+        CITY_CONFIG.BRIDGE_HALF_WIDTH * (1 - frac) + CITY_CONFIG.ROAD_WIDTH * 0.5 * frac;
       const v = (z - zStart) / 19.33;
 
       positions.push(-halfW, y, z, halfW, y, z);
@@ -1776,10 +1801,14 @@ export class ChunkManager {
       let halfW: number = WORLD_CONFIG.ROAD_HALF_WIDTH;
       if (z <= CITY_CONFIG.BRIDGE_END_Z && z > CITY_CONFIG.BRIDGE_END_Z - 36) {
         const blend = 1 - smoothstep(0, 36, CITY_CONFIG.BRIDGE_END_Z - z);
-        halfW = WORLD_CONFIG.ROAD_HALF_WIDTH + (CITY_CONFIG.BRIDGE_HALF_WIDTH - WORLD_CONFIG.ROAD_HALF_WIDTH) * blend;
+        halfW =
+          WORLD_CONFIG.ROAD_HALF_WIDTH +
+          (CITY_CONFIG.BRIDGE_HALF_WIDTH - WORLD_CONFIG.ROAD_HALF_WIDTH) * blend;
       } else if (z >= southGatewayZ && z < southGatewayZ + 36) {
         const blend = 1 - smoothstep(0, 36, z - southGatewayZ);
-        halfW = WORLD_CONFIG.ROAD_HALF_WIDTH + (CITY_CONFIG.ROAD_WIDTH * 0.5 - WORLD_CONFIG.ROAD_HALF_WIDTH) * blend;
+        halfW =
+          WORLD_CONFIG.ROAD_HALF_WIDTH +
+          (CITY_CONFIG.ROAD_WIDTH * 0.5 - WORLD_CONFIG.ROAD_HALF_WIDTH) * blend;
       }
 
       const shoulderOuter = halfW + 1.8;
@@ -1838,7 +1867,9 @@ export class ChunkManager {
       let halfW: number = WORLD_CONFIG.ROAD_HALF_WIDTH;
       if (x <= westGatewayX && x > westGatewayX - 36) {
         const blend = 1 - smoothstep(0, 36, westGatewayX - x);
-        halfW = WORLD_CONFIG.ROAD_HALF_WIDTH + (CITY_CONFIG.ROAD_WIDTH * 0.5 - WORLD_CONFIG.ROAD_HALF_WIDTH) * blend;
+        halfW =
+          WORLD_CONFIG.ROAD_HALF_WIDTH +
+          (CITY_CONFIG.ROAD_WIDTH * 0.5 - WORLD_CONFIG.ROAD_HALF_WIDTH) * blend;
       }
 
       const shoulderOuter = halfW + 1.8;
@@ -1876,11 +1907,7 @@ export class ChunkManager {
     return mesh;
   }
 
-  private addMultiTierTrees(
-    group: THREE.Group,
-    matrices: THREE.Matrix4[],
-    colors: number[]
-  ): void {
+  private addMultiTierTrees(group: THREE.Group, matrices: THREE.Matrix4[], colors: number[]): void {
     if (matrices.length === 0) return;
 
     const trunks = new THREE.InstancedMesh(this.trunkGeo, this.trunkMat, matrices.length);
@@ -1914,7 +1941,7 @@ export class ChunkManager {
     for (let i = 0; i <= segsL; i++) {
       const t = i / segsL;
       const z = halfL - t * ramp.length;
-      const y = Math.pow(t, 1.25) * ramp.height;
+      const y = t ** 1.25 * ramp.height;
       vertices.push(-halfW, y, z);
       vertices.push(halfW, y, z);
       vertices.push(-halfW, -6.0, z);

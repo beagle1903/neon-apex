@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { CarPhysics } from '../vehicle/carPhysics';
+import type { CarPhysics } from '../vehicle/carPhysics';
 import { CITY_CONFIG } from '../world/cityData';
 import type { WeatherAtmosphere } from '../world/weather';
-import { ParticleSystem } from './particles';
+import type { ParticleSystem } from './particles';
 
 export class VehicleVfxController {
   private particleTimer = 0;

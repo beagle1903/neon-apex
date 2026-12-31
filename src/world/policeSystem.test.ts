@@ -105,7 +105,15 @@ describe('PoliceSystem', () => {
     expect(getIntersectionSignal(0, 0, 'z', greenTime)).toBe('green');
 
     // Slow crossing on red (< 52 km/h) -> no violation
-    police.update(0.05, redTime, new THREE.Vector3(0, 4.7, 18), new THREE.Vector3(0, 0, -8), 0, 28, 0);
+    police.update(
+      0.05,
+      redTime,
+      new THREE.Vector3(0, 4.7, 18),
+      new THREE.Vector3(0, 0, -8),
+      0,
+      28,
+      0
+    );
     const slowRes = police.update(
       0.05,
       redTime + 0.05,
@@ -119,7 +127,15 @@ describe('PoliceSystem', () => {
     expect(police.getHeatLevel()).toBe(0);
 
     // High-speed crossing on green -> no violation
-    police.update(0.05, greenTime, new THREE.Vector3(0, 4.7, 18), new THREE.Vector3(0, 0, -28), 0, 100, 0);
+    police.update(
+      0.05,
+      greenTime,
+      new THREE.Vector3(0, 4.7, 18),
+      new THREE.Vector3(0, 0, -28),
+      0,
+      100,
+      0
+    );
     const greenRes = police.update(
       0.05,
       greenTime + 0.05,
@@ -133,7 +149,15 @@ describe('PoliceSystem', () => {
     expect(police.getHeatLevel()).toBe(0);
 
     // High-speed crossing on red -> violation + Heat Level 1!
-    police.update(0.05, redTime, new THREE.Vector3(0, 4.7, 18), new THREE.Vector3(0, 0, -28), 0, 100, 0);
+    police.update(
+      0.05,
+      redTime,
+      new THREE.Vector3(0, 4.7, 18),
+      new THREE.Vector3(0, 0, -28),
+      0,
+      100,
+      0
+    );
     const redRes = police.update(
       0.05,
       redTime + 0.05,
@@ -185,7 +209,8 @@ describe('PoliceSystem', () => {
       expect(sampleSurface(c.x, c.z).waterSurfaceY).toBeNull();
       const nearBuildings = getNearbyBuildingColliders(c.x, c.z);
       for (const b of nearBuildings) {
-        const inside = c.x > b.minX + 0.1 && c.x < b.maxX - 0.1 && c.z > b.minZ + 0.1 && c.z < b.maxZ - 0.1;
+        const inside =
+          c.x > b.minX + 0.1 && c.x < b.maxX - 0.1 && c.z > b.minZ + 0.1 && c.z < b.maxZ - 0.1;
         expect(inside).toBe(false);
       }
     }

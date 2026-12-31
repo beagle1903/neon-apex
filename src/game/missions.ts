@@ -10,7 +10,8 @@ import {
 
 export type MissionMedal = 'none' | 'bronze' | 'silver' | 'gold';
 export type MissionState = 'idle' | 'active' | 'completed' | 'failed';
-export type MissionFailReason = 'timeout' | 'cargo_destroyed' | 'cancelled' | 'wrecked' | 'submerged';
+export type MissionFailReason =
+  'timeout' | 'cargo_destroyed' | 'cancelled' | 'wrecked' | 'submerged';
 export type CargoImpactSource = 'wall' | 'traffic' | 'prop' | 'landing';
 
 export interface MissionDefinition {
@@ -382,7 +383,8 @@ export const MISSION_CATALOG: readonly MissionDefinition[] = [
     id: 'cross-biome-courier',
     name: 'Apex Fragile Courier',
     biome: 'CROSS-BIOME',
-    description: 'Keep delicate prototype cargo intact from Red-Rock Canyon across Downtown and Golden Bay.',
+    description:
+      'Keep delicate prototype cargo intact from Red-Rock Canyon across Downtown and Golden Bay.',
     startX: -720,
     startZ: getCanyonRoadCenterZ(-720),
     startYaw: getCanyonRoadYaw(-720, 1),
@@ -397,10 +399,7 @@ export const MISSION_CATALOG: readonly MissionDefinition[] = [
   },
 ];
 
-export function evaluateMissionMedal(
-  mission: MissionDefinition,
-  elapsedSec: number
-): MissionMedal {
+export function evaluateMissionMedal(mission: MissionDefinition, elapsedSec: number): MissionMedal {
   if (elapsedSec <= mission.goldSec) return 'gold';
   if (elapsedSec <= mission.silverSec) return 'silver';
   if (elapsedSec <= mission.bronzeSec) return 'bronze';
@@ -555,10 +554,7 @@ export class MissionSystem {
       opacity: 0.72,
       side: THREE.DoubleSide,
     });
-    this.destInnerRing = new THREE.Mesh(
-      new THREE.RingGeometry(4.2, 5.2, 6),
-      this.destInnerRingMat
-    );
+    this.destInnerRing = new THREE.Mesh(new THREE.RingGeometry(4.2, 5.2, 6), this.destInnerRingMat);
     this.destInnerRing.rotation.x = -Math.PI / 2;
     this.destInnerRing.position.y = 0.28;
     this.destGroup.add(this.destInnerRing);
@@ -860,11 +856,7 @@ export class MissionSystem {
     return this.getProgressSummary();
   }
 
-  update(
-    dt: number,
-    elapsedTotal: number,
-    playerPos: THREE.Vector3
-  ): MissionUpdateEvents {
+  update(dt: number, elapsedTotal: number, playerPos: THREE.Vector3): MissionUpdateEvents {
     const events: MissionUpdateEvents = {
       started: null,
       completed: null,
@@ -981,10 +973,7 @@ export class MissionSystem {
 
       if (this.state === 'idle') {
         for (const mission of MISSION_CATALOG) {
-          if (
-            this.retriggerGuardMissionId === mission.id &&
-            this.retriggerGuardTimer > 0
-          ) {
+          if (this.retriggerGuardMissionId === mission.id && this.retriggerGuardTimer > 0) {
             continue;
           }
           const dx = playerPos.x - mission.startX;
@@ -1135,13 +1124,13 @@ export class MissionSystem {
         const entry = parsed[mission.id];
         if (!entry || typeof entry !== 'object') continue;
         const bestTimeSec =
-          typeof entry.bestTimeSec === 'number' && Number.isFinite(entry.bestTimeSec) && entry.bestTimeSec > 0
+          typeof entry.bestTimeSec === 'number' &&
+          Number.isFinite(entry.bestTimeSec) &&
+          entry.bestTimeSec > 0
             ? entry.bestTimeSec
             : null;
         const bestMedal: MissionMedal =
-          entry.bestMedal === 'gold' ||
-          entry.bestMedal === 'silver' ||
-          entry.bestMedal === 'bronze'
+          entry.bestMedal === 'gold' || entry.bestMedal === 'silver' || entry.bestMedal === 'bronze'
             ? entry.bestMedal
             : 'none';
         const completions =
