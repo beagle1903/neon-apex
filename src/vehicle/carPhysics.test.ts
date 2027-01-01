@@ -336,10 +336,18 @@ describe('CarPhysics — Switchable Vehicle Specs & Handling (#54)', () => {
     expect(car.vehicleId).toBe('bus');
     expect(car.wheels[2].localOffset.z - car.wheels[0].localOffset.z).toBeGreaterThan(5.0);
 
-    // Larger collision radius on Bus resolves prop impacts further out than Sports coupe
-    const prop: PropCollider = {
+    // Orientation-aware multi-circle footprint stops the long Bus nose-first at full front bumper length (~4.65m)
+    const frontExtent =
+      Math.abs(Math.min(...VEHICLE_SPECS.bus.collisionCircleOffsets)) +
+      VEHICLE_SPECS.bus.collisionRadius;
+    const rearExtent =
+      Math.max(...VEHICLE_SPECS.bus.collisionCircleOffsets) + VEHICLE_SPECS.bus.collisionRadius;
+    expect(frontExtent).toBeGreaterThanOrEqual(4.55);
+    expect(rearExtent).toBeGreaterThanOrEqual(4.6);
+
+    const frontProp: PropCollider = {
       x: 0,
-      z: 14.0,
+      z: 11.8,
       baseY: 0,
       topY: 12,
       radius: 1.0,
@@ -347,11 +355,50 @@ describe('CarPhysics — Switchable Vehicle Specs & Handling (#54)', () => {
     };
     car.teleportTo(0, 18, 0);
     car.velocity.set(0, 0, -24);
-    car.update(0.05, IDLE_CONTROLS, [prop]);
-    const busClearance = car.position.z - prop.z;
-    expect(busClearance).toBeGreaterThanOrEqual(
-      VEHICLE_SPECS.bus.collisionRadius + prop.radius - 0.05
+    const noseEv = car.update(0.05, IDLE_CONTROLS, [frontProp]);
+    expect(noseEv.propImpact).toBeGreaterThan(0.3);
+    expect(car.position.z - frontProp.z).toBeGreaterThanOrEqual(
+      frontExtent + frontProp.radius - 0.05
     );
+
+    // Backing up tail-first stops the rear overhang before penetrating obstacles
+    const rearProp: PropCollider = {
+      x: 0,
+      z: 24.2,
+      baseY: 0,
+      topY: 12,
+      radius: 1.0,
+      kind: 'rock',
+    };
+    car.teleportTo(0, 18, 0);
+    car.velocity.set(0, 0, 22);
+    const tailEv = car.update(0.05, IDLE_CONTROLS, [rearProp]);
+    expect(tailEv.propImpact).toBeGreaterThan(0.3);
+    expect(rearProp.z - car.position.z).toBeGreaterThanOrEqual(rearExtent + rearProp.radius - 0.05);
+
+    // Rotating the Bus 90 degrees (facing -X) aligns its elongated collision circles along X
+    const westProp: PropCollider = {
+      x: -6.2,
+      z: 18,
+      baseY: 0,
+      topY: 12,
+      radius: 1.0,
+      kind: 'rock',
+    };
+    car.teleportTo(0, 18, Math.PI / 2);
+    car.velocity.set(-24, 0, 0);
+    const turnedEv = car.update(0.05, IDLE_CONTROLS, [westProp]);
+    expect(turnedEv.propImpact).toBeGreaterThan(0.3);
+    expect(car.position.x - westProp.x).toBeGreaterThanOrEqual(
+      frontExtent + westProp.radius - 0.05
+    );
+
+    // Driving the Bus nose-first toward the Start/Finish Arch pillar AABB at (-11.4, 0) stops before the nose penetrates
+    car.teleportTo(-11.4, 5.4, 0);
+    car.velocity.set(0, 0, -24);
+    const archEv = car.update(0.05, IDLE_CONTROLS);
+    expect(archEv.wallImpact).toBeGreaterThan(0.3);
+    expect(car.position.z).toBeGreaterThanOrEqual(frontExtent + 0.5);
   });
 
   it('gives Sports GT3 faster acceleration and higher top speed than Metro Bus', () => {

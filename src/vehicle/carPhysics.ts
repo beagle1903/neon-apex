@@ -734,70 +734,79 @@ export class CarPhysics {
     propDamageMultiplier: number;
   } {
     const carRadius = this.spec.collisionRadius;
+    const circleOffsets = this.spec.collisionCircleOffsets;
     const heightHalf = this.spec.heightHalf;
+    const sinY = Math.sin(this.yaw);
+    const cosY = Math.cos(this.yaw);
     let maxWallImpact = 0;
     let maxPropImpact = 0;
     let hitPropKind: PropKind | null = null;
     let hitPropMult = 1;
 
-    // 1. Skyscraper & Landmark AABB collisions
+    // 1. Skyscraper & Landmark AABB collisions (orientation-aware multi-circle footprint)
     const colliders = getNearbyBuildingColliders(this.position.x, this.position.z);
     for (const box of colliders) {
       if (this.position.y > box.maxY) continue;
 
-      const closestX = Math.max(box.minX, Math.min(this.position.x, box.maxX));
-      const closestZ = Math.max(box.minZ, Math.min(this.position.z, box.maxZ));
-      const dx = this.position.x - closestX;
-      const dz = this.position.z - closestZ;
-      const dist2 = dx * dx + dz * dz;
+      for (let c = 0; c < circleOffsets.length; c++) {
+        const oz = circleOffsets[c];
+        const cx = this.position.x + oz * sinY;
+        const cz = this.position.z + oz * cosY;
 
-      if (dist2 < carRadius * carRadius) {
-        let nx = 0;
-        let nz = 0;
-        let overlap = 0;
+        const closestX = Math.max(box.minX, Math.min(cx, box.maxX));
+        const closestZ = Math.max(box.minZ, Math.min(cz, box.maxZ));
+        const dx = cx - closestX;
+        const dz = cz - closestZ;
+        const dist2 = dx * dx + dz * dz;
 
-        if (dist2 > 0.0001) {
-          const dist = Math.sqrt(dist2);
-          nx = dx / dist;
-          nz = dz / dist;
-          overlap = carRadius - dist;
-        } else {
-          // Fallback if car center penetrated inside box: push out nearest edge
-          const penLeft = Math.abs(this.position.x - box.minX);
-          const penRight = Math.abs(box.maxX - this.position.x);
-          const penTop = Math.abs(this.position.z - box.minZ);
-          const penBot = Math.abs(box.maxZ - this.position.z);
-          const minPen = Math.min(penLeft, penRight, penTop, penBot);
-          if (minPen === penLeft) {
-            nx = -1;
-            overlap = penLeft + carRadius;
-          } else if (minPen === penRight) {
-            nx = 1;
-            overlap = penRight + carRadius;
-          } else if (minPen === penTop) {
-            nz = -1;
-            overlap = penTop + carRadius;
+        if (dist2 < carRadius * carRadius) {
+          let nx = 0;
+          let nz = 0;
+          let overlap = 0;
+
+          if (dist2 > 0.0001) {
+            const dist = Math.sqrt(dist2);
+            nx = dx / dist;
+            nz = dz / dist;
+            overlap = carRadius - dist;
           } else {
-            nz = 1;
-            overlap = penBot + carRadius;
+            // Fallback if collision circle center penetrated inside box: push out nearest edge
+            const penLeft = Math.abs(cx - box.minX);
+            const penRight = Math.abs(box.maxX - cx);
+            const penTop = Math.abs(cz - box.minZ);
+            const penBot = Math.abs(box.maxZ - cz);
+            const minPen = Math.min(penLeft, penRight, penTop, penBot);
+            if (minPen === penLeft) {
+              nx = -1;
+              overlap = penLeft + carRadius;
+            } else if (minPen === penRight) {
+              nx = 1;
+              overlap = penRight + carRadius;
+            } else if (minPen === penTop) {
+              nz = -1;
+              overlap = penTop + carRadius;
+            } else {
+              nz = 1;
+              overlap = penBot + carRadius;
+            }
           }
-        }
 
-        this.position.x += nx * overlap;
-        this.position.z += nz * overlap;
+          this.position.x += nx * overlap;
+          this.position.z += nz * overlap;
 
-        // Bounce / slide velocity along wall
-        const vn = this.velocity.x * nx + this.velocity.z * nz;
-        if (vn < 0) {
-          const impact = Math.min(1, Math.abs(vn) / 24);
-          if (impact > maxWallImpact) maxWallImpact = impact;
+          // Bounce / slide velocity along wall
+          const vn = this.velocity.x * nx + this.velocity.z * nz;
+          if (vn < 0) {
+            const impact = Math.min(1, Math.abs(vn) / 24);
+            if (impact > maxWallImpact) maxWallImpact = impact;
 
-          const restitution = 0.25;
-          this.velocity.x -= (1 + restitution) * vn * nx;
-          this.velocity.z -= (1 + restitution) * vn * nz;
-          // Tangential wall scrape friction
-          this.velocity.x *= 0.86;
-          this.velocity.z *= 0.86;
+            const restitution = 0.25;
+            this.velocity.x -= (1 + restitution) * vn * nx;
+            this.velocity.z -= (1 + restitution) * vn * nz;
+            // Tangential wall scrape friction
+            this.velocity.x *= 0.86;
+            this.velocity.z *= 0.86;
+          }
         }
       }
     }
@@ -807,39 +816,46 @@ export class CarPhysics {
       const cyl = LANDMARK_CYLINDER_COLLIDERS[i];
       if (this.position.y - 0.5 > cyl.maxY || this.position.y + heightHalf < cyl.baseY) continue;
 
-      const dx = this.position.x - cyl.x;
-      const dz = this.position.z - cyl.z;
       const minDist = carRadius + cyl.radius;
-      const dist2 = dx * dx + dz * dz;
-      if (dist2 >= minDist * minDist) continue;
+      const minDist2 = minDist * minDist;
 
-      let nx: number;
-      let nz: number;
-      let overlap: number;
-      if (dist2 > 0.0001) {
-        const dist = Math.sqrt(dist2);
-        nx = dx / dist;
-        nz = dz / dist;
-        overlap = minDist - dist;
-      } else {
-        nx = 1;
-        nz = 0;
-        overlap = minDist;
-      }
+      for (let c = 0; c < circleOffsets.length; c++) {
+        const oz = circleOffsets[c];
+        const cx = this.position.x + oz * sinY;
+        const cz = this.position.z + oz * cosY;
+        const dx = cx - cyl.x;
+        const dz = cz - cyl.z;
+        const dist2 = dx * dx + dz * dz;
+        if (dist2 >= minDist2) continue;
 
-      this.position.x += nx * overlap;
-      this.position.z += nz * overlap;
+        let nx: number;
+        let nz: number;
+        let overlap: number;
+        if (dist2 > 0.0001) {
+          const dist = Math.sqrt(dist2);
+          nx = dx / dist;
+          nz = dz / dist;
+          overlap = minDist - dist;
+        } else {
+          nx = 1;
+          nz = 0;
+          overlap = minDist;
+        }
 
-      const vn = this.velocity.x * nx + this.velocity.z * nz;
-      if (vn < 0) {
-        const impact = Math.min(1, Math.abs(vn) / 24);
-        if (impact > maxWallImpact) maxWallImpact = impact;
+        this.position.x += nx * overlap;
+        this.position.z += nz * overlap;
 
-        const restitution = 0.28;
-        this.velocity.x -= (1 + restitution) * vn * nx;
-        this.velocity.z -= (1 + restitution) * vn * nz;
-        this.velocity.x *= 0.85;
-        this.velocity.z *= 0.85;
+        const vn = this.velocity.x * nx + this.velocity.z * nz;
+        if (vn < 0) {
+          const impact = Math.min(1, Math.abs(vn) / 24);
+          if (impact > maxWallImpact) maxWallImpact = impact;
+
+          const restitution = 0.28;
+          this.velocity.x -= (1 + restitution) * vn * nx;
+          this.velocity.z -= (1 + restitution) * vn * nz;
+          this.velocity.x *= 0.85;
+          this.velocity.z *= 0.85;
+        }
       }
     }
 
@@ -852,43 +868,50 @@ export class CarPhysics {
       const effRadius = getVistaRadiusAtY(vista, this.position.y);
       if (effRadius <= 0.1) continue;
 
-      const dx = this.position.x - vista.x;
-      const dz = this.position.z - vista.z;
       const minDist = carRadius + effRadius;
-      const dist2 = dx * dx + dz * dz;
-      if (dist2 >= minDist * minDist) continue;
+      const minDist2 = minDist * minDist;
 
-      let nx: number;
-      let nz: number;
-      let overlap: number;
-      if (dist2 > 0.0001) {
-        const dist = Math.sqrt(dist2);
-        nx = dx / dist;
-        nz = dz / dist;
-        overlap = minDist - dist;
-      } else {
-        nx = 1;
-        nz = 0;
-        overlap = minDist;
-      }
+      for (let c = 0; c < circleOffsets.length; c++) {
+        const oz = circleOffsets[c];
+        const cx = this.position.x + oz * sinY;
+        const cz = this.position.z + oz * cosY;
+        const dx = cx - vista.x;
+        const dz = cz - vista.z;
+        const dist2 = dx * dx + dz * dz;
+        if (dist2 >= minDist2) continue;
 
-      this.position.x += nx * overlap;
-      this.position.z += nz * overlap;
+        let nx: number;
+        let nz: number;
+        let overlap: number;
+        if (dist2 > 0.0001) {
+          const dist = Math.sqrt(dist2);
+          nx = dx / dist;
+          nz = dz / dist;
+          overlap = minDist - dist;
+        } else {
+          nx = 1;
+          nz = 0;
+          overlap = minDist;
+        }
 
-      const vn = this.velocity.x * nx + this.velocity.z * nz;
-      if (vn < 0) {
-        const impact = Math.min(1, Math.abs(vn) / 22);
-        const dmgMult = 1.35;
-        const restitution = 0.3;
-        this.velocity.x -= (1 + restitution) * vn * nx;
-        this.velocity.z -= (1 + restitution) * vn * nz;
-        this.velocity.x *= 0.82;
-        this.velocity.z *= 0.82;
+        this.position.x += nx * overlap;
+        this.position.z += nz * overlap;
 
-        if (impact * dmgMult > maxPropImpact * hitPropMult || hitPropKind === null) {
-          maxPropImpact = impact;
-          hitPropKind = 'rock';
-          hitPropMult = dmgMult;
+        const vn = this.velocity.x * nx + this.velocity.z * nz;
+        if (vn < 0) {
+          const impact = Math.min(1, Math.abs(vn) / 22);
+          const dmgMult = 1.35;
+          const restitution = 0.3;
+          this.velocity.x -= (1 + restitution) * vn * nx;
+          this.velocity.z -= (1 + restitution) * vn * nz;
+          this.velocity.x *= 0.82;
+          this.velocity.z *= 0.82;
+
+          if (impact * dmgMult > maxPropImpact * hitPropMult || hitPropKind === null) {
+            maxPropImpact = impact;
+            hitPropKind = 'rock';
+            hitPropMult = dmgMult;
+          }
         }
       }
     }
@@ -898,45 +921,52 @@ export class CarPhysics {
       const prop = propColliders[i];
       if (this.position.y - 0.5 > prop.topY || this.position.y + heightHalf < prop.baseY) continue;
 
-      const dx = this.position.x - prop.x;
-      const dz = this.position.z - prop.z;
       const minDist = carRadius + prop.radius;
-      const dist2 = dx * dx + dz * dz;
-      if (dist2 >= minDist * minDist) continue;
+      const minDist2 = minDist * minDist;
 
-      let nx: number;
-      let nz: number;
-      let overlap: number;
-      if (dist2 > 0.0001) {
-        const dist = Math.sqrt(dist2);
-        nx = dx / dist;
-        nz = dz / dist;
-        overlap = minDist - dist;
-      } else {
-        nx = 1;
-        nz = 0;
-        overlap = minDist;
-      }
+      for (let c = 0; c < circleOffsets.length; c++) {
+        const oz = circleOffsets[c];
+        const cx = this.position.x + oz * sinY;
+        const cz = this.position.z + oz * cosY;
+        const dx = cx - prop.x;
+        const dz = cz - prop.z;
+        const dist2 = dx * dx + dz * dz;
+        if (dist2 >= minDist2) continue;
 
-      this.position.x += nx * overlap;
-      this.position.z += nz * overlap;
+        let nx: number;
+        let nz: number;
+        let overlap: number;
+        if (dist2 > 0.0001) {
+          const dist = Math.sqrt(dist2);
+          nx = dx / dist;
+          nz = dz / dist;
+          overlap = minDist - dist;
+        } else {
+          nx = 1;
+          nz = 0;
+          overlap = minDist;
+        }
 
-      const vn = this.velocity.x * nx + this.velocity.z * nz;
-      if (vn < 0) {
-        const impact = Math.min(1, Math.abs(vn) / 22);
-        const restitution = prop.kind === 'rock' ? 0.32 : prop.kind === 'tree' ? 0.22 : 0.14;
-        const tangentialDrag = prop.kind === 'rock' ? 0.84 : prop.kind === 'tree' ? 0.8 : 0.9;
-        const dmgMult = prop.kind === 'rock' ? 1.25 : prop.kind === 'tree' ? 1.0 : 0.55;
+        this.position.x += nx * overlap;
+        this.position.z += nz * overlap;
 
-        this.velocity.x -= (1 + restitution) * vn * nx;
-        this.velocity.z -= (1 + restitution) * vn * nz;
-        this.velocity.x *= tangentialDrag;
-        this.velocity.z *= tangentialDrag;
+        const vn = this.velocity.x * nx + this.velocity.z * nz;
+        if (vn < 0) {
+          const impact = Math.min(1, Math.abs(vn) / 22);
+          const restitution = prop.kind === 'rock' ? 0.32 : prop.kind === 'tree' ? 0.22 : 0.14;
+          const tangentialDrag = prop.kind === 'rock' ? 0.84 : prop.kind === 'tree' ? 0.8 : 0.9;
+          const dmgMult = prop.kind === 'rock' ? 1.25 : prop.kind === 'tree' ? 1.0 : 0.55;
 
-        if (impact * dmgMult > maxPropImpact * hitPropMult || hitPropKind === null) {
-          maxPropImpact = impact;
-          hitPropKind = prop.kind;
-          hitPropMult = dmgMult;
+          this.velocity.x -= (1 + restitution) * vn * nx;
+          this.velocity.z -= (1 + restitution) * vn * nz;
+          this.velocity.x *= tangentialDrag;
+          this.velocity.z *= tangentialDrag;
+
+          if (impact * dmgMult > maxPropImpact * hitPropMult || hitPropKind === null) {
+            maxPropImpact = impact;
+            hitPropKind = prop.kind;
+            hitPropMult = dmgMult;
+          }
         }
       }
     }
@@ -949,17 +979,20 @@ export class CarPhysics {
       this.position.y > CITY_CONFIG.WATER_Y + 3
     ) {
       const limit = CITY_CONFIG.BRIDGE_HALF_WIDTH - Math.max(1.5, carRadius * 0.9);
-      if (this.position.x > limit) {
-        this.position.x = limit;
-        if (this.velocity.x > 0) {
-          maxWallImpact = Math.max(maxWallImpact, Math.min(1, this.velocity.x / 20));
-          this.velocity.x = -this.velocity.x * 0.3;
-        }
-      } else if (this.position.x < -limit) {
-        this.position.x = -limit;
-        if (this.velocity.x < 0) {
-          maxWallImpact = Math.max(maxWallImpact, Math.min(1, -this.velocity.x / 20));
-          this.velocity.x = -this.velocity.x * 0.3;
+      for (let c = 0; c < circleOffsets.length; c++) {
+        const cx = this.position.x + circleOffsets[c] * sinY;
+        if (cx > limit) {
+          this.position.x -= cx - limit;
+          if (this.velocity.x > 0) {
+            maxWallImpact = Math.max(maxWallImpact, Math.min(1, this.velocity.x / 20));
+            this.velocity.x = -this.velocity.x * 0.3;
+          }
+        } else if (cx < -limit) {
+          this.position.x += -limit - cx;
+          if (this.velocity.x < 0) {
+            maxWallImpact = Math.max(maxWallImpact, Math.min(1, -this.velocity.x / 20));
+            this.velocity.x = -this.velocity.x * 0.3;
+          }
         }
       }
     }

@@ -67,6 +67,8 @@ export interface VehicleSpec {
   wheelBaseY: number;
   wheelTravelY: number;
   collisionRadius: number;
+  /** Longitudinal local-Z offsets (negative = front, positive = rear) of collision circles of radius `collisionRadius`. */
+  collisionCircleOffsets: readonly number[];
   heightHalf: number;
   handling: VehicleHandlingSpec;
   camera: VehicleCameraSpec;
@@ -90,6 +92,7 @@ export const VEHICLE_SPECS: Readonly<Record<VehicleId, VehicleSpec>> = Object.fr
     wheelBaseY: -0.44,
     wheelTravelY: 0.28,
     collisionRadius: 1.65,
+    collisionCircleOffsets: [0],
     heightHalf: 1.3,
     handling: {
       maxSpeed: 50,
@@ -153,7 +156,8 @@ export const VEHICLE_SPECS: Readonly<Record<VehicleId, VehicleSpec>> = Object.fr
     rearAxleZ: 1.52,
     wheelBaseY: -0.58,
     wheelTravelY: 0.3,
-    collisionRadius: 1.82,
+    collisionRadius: 1.25,
+    collisionCircleOffsets: [-1.1, 1.1],
     heightHalf: 1.55,
     handling: {
       maxSpeed: 46,
@@ -217,7 +221,8 @@ export const VEHICLE_SPECS: Readonly<Record<VehicleId, VehicleSpec>> = Object.fr
     rearAxleZ: 1.78,
     wheelBaseY: -0.68,
     wheelTravelY: 0.34,
-    collisionRadius: 2.05,
+    collisionRadius: 1.32,
+    collisionCircleOffsets: [-1.5, 0, 1.55],
     heightHalf: 1.9,
     handling: {
       maxSpeed: 42,
@@ -281,7 +286,8 @@ export const VEHICLE_SPECS: Readonly<Record<VehicleId, VehicleSpec>> = Object.fr
     rearAxleZ: 2.65,
     wheelBaseY: -0.56,
     wheelTravelY: 0.24,
-    collisionRadius: 2.35,
+    collisionRadius: 1.4,
+    collisionCircleOffsets: [-3.25, -1.65, 0, 1.65, 3.3],
     heightHalf: 2.55,
     handling: {
       maxSpeed: 36,
