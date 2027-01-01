@@ -29,8 +29,44 @@ describe('WeatherSystem — State Controller, Biome Snow & Precipitation (T-04/T
     expect(weather.cycleWeather()).toBe('storm');
     expect(weather.getBadgeLabel()).toBe('STORM');
 
+    expect(weather.cycleWeather()).toBe('snow');
+    expect(weather.getBadgeLabel()).toBe('SNOW');
+    expect(weather.getToastLabel()).toBe('SNOW');
+    for (let i = 0; i < 80; i++) weather.update(0.05, cityPos, vel);
+    const snowAtmos = weather.getAtmosphere();
+    expect(snowAtmos.snowFactor).toBeGreaterThan(0.9);
+    expect(snowAtmos.precipIntensity).toBeGreaterThan(0.65);
+    expect(weather.getActiveParticleCounts().snow).toBeGreaterThan(200);
+    expect(weather.getActiveParticleCounts().rain).toBe(0);
+
     expect(weather.cycleWeather()).toBe('clear');
     expect(weather.getBadgeLabel()).toBe('CLEAR');
+    for (let i = 0; i < 100; i++) weather.update(0.05, cityPos, vel);
+    expect(weather.getAtmosphere().snowFactor).toBeLessThan(0.05);
+    expect(weather.getActiveParticleCounts().snow).toBe(0);
+  });
+
+  it('supports direct global snow selection across non-alpine and alpine coordinates (#61)', () => {
+    const weather = new WeatherSystem(0);
+    const cityPos = new THREE.Vector3(0, 4, 18);
+    const alpinePos = new THREE.Vector3(0, 12, ALPINE_SNOW_Z - 45);
+    const vel = new THREE.Vector3(0, 0, -22);
+
+    weather.setWeather('snow', true);
+    weather.update(0.05, cityPos, vel);
+    expect(weather.getState()).toBe('snow');
+    expect(weather.getBaseState()).toBe('snow');
+    expect(weather.getBadgeLabel()).toBe('SNOW');
+    expect(weather.getToastLabel()).toBe('SNOW');
+    expect(weather.getAtmosphere().snowFactor).toBe(1);
+    expect(weather.getActiveParticleCounts().snow).toBeGreaterThan(200);
+    expect(weather.getActiveParticleCounts().rain).toBe(0);
+
+    // Crossing into Alpine keeps global snow active without false state-change flicker
+    const alpineEv = weather.update(0.05, alpinePos, vel);
+    expect(alpineEv.effectiveStateChanged).toBe(false);
+    expect(weather.getState()).toBe('snow');
+    expect(weather.getBadgeLabel()).toBe('SNOW');
   });
 
   it('overrides active precipitation to snow north of Golden Bay (z < -920)', () => {

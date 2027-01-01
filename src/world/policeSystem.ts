@@ -76,15 +76,17 @@ export interface PoliceCruiserDebug {
 export const POLICE_CONFIG = {
   MAX_HEAT: 5,
   MAX_CRUISERS: 4,
-  HEAT_PER_LEVEL: 100,
-  MAX_HEAT_POINTS: 500,
-  BUSTED_DURATION_SEC: 3.0,
-  BUSTED_DECAY_RATE: 0.55,
-  BUSTED_MAX_SPEED_KMH: 12,
-  BUSTED_RANGE: 11.5,
-  SPOT_RANGE: 88,
-  REDEPLOY_DIST: 270,
-  RED_LIGHT_MIN_SPEED_KMH: 52,
+  HEAT_THRESHOLDS: [0, 100, 260, 480, 760] as readonly number[],
+  MAX_HEAT_POINTS: 960,
+  HEAT_DECAY_DELAY_SEC: 4.0,
+  HEAT_DECAY_RATE_PER_SEC: 6.0,
+  BUSTED_DURATION_SEC: 4.0,
+  BUSTED_DECAY_RATE: 0.75,
+  BUSTED_MAX_SPEED_KMH: 10,
+  BUSTED_RANGE: 9.5,
+  SPOT_RANGE: 68,
+  REDEPLOY_DIST: 340,
+  RED_LIGHT_MIN_SPEED_KMH: 62,
   RESULT_BANNER_SEC: 3.0,
   ESCAPE_BONUS_PER_HEAT: 600,
   BUSTED_PENALTY_PER_HEAT: 350,
@@ -94,39 +96,44 @@ export const POLICE_CONFIG = {
 
 export function computeHeatLevel(heatPoints: number): number {
   if (heatPoints <= 0) return 0;
-  return Math.min(
-    POLICE_CONFIG.MAX_HEAT,
-    Math.floor(heatPoints / POLICE_CONFIG.HEAT_PER_LEVEL) + 1
-  );
+  const thresholds = POLICE_CONFIG.HEAT_THRESHOLDS;
+  for (let level = POLICE_CONFIG.MAX_HEAT; level >= 1; level--) {
+    if (heatPoints >= thresholds[level - 1]) {
+      return level;
+    }
+  }
+  return 1;
 }
 
 export function computeHeatTierProgress(heatPoints: number): number {
   const level = computeHeatLevel(heatPoints);
   if (level <= 0) return 0;
   if (level >= POLICE_CONFIG.MAX_HEAT) return 1;
-  const tierBase = (level - 1) * POLICE_CONFIG.HEAT_PER_LEVEL;
-  return Math.max(0, Math.min(1, (heatPoints - tierBase) / POLICE_CONFIG.HEAT_PER_LEVEL));
+  const thresholds = POLICE_CONFIG.HEAT_THRESHOLDS;
+  const tierBase = thresholds[level - 1];
+  const tierNext = thresholds[level];
+  return Math.max(0, Math.min(1, (heatPoints - tierBase) / Math.max(1, tierNext - tierBase)));
 }
 
 export function getTargetCruiserCount(heatLevel: number): number {
   const clamped = Math.max(0, Math.min(POLICE_CONFIG.MAX_HEAT, Math.floor(heatLevel)));
-  const table = [0, 1, 2, 3, 3, 4];
+  const table = [0, 1, 2, 2, 3, 4];
   return table[clamped] ?? 0;
 }
 
 export function getEscapeRadiusForHeat(heatLevel: number): number {
   const clamped = Math.max(1, Math.min(POLICE_CONFIG.MAX_HEAT, Math.floor(heatLevel)));
-  return 145 + (clamped - 1) * 20;
+  return 115 + (clamped - 1) * 16;
 }
 
 export function getCooldownDurationForHeat(heatLevel: number): number {
   const clamped = Math.max(1, Math.min(POLICE_CONFIG.MAX_HEAT, Math.floor(heatLevel)));
-  return 6.0 + (clamped - 1) * 1.25;
+  return 4.5 + (clamped - 1) * 0.9;
 }
 
 export function getCruiserMaxSpeedForHeat(heatLevel: number): number {
   const clamped = Math.max(1, Math.min(POLICE_CONFIG.MAX_HEAT, Math.floor(heatLevel)));
-  return 35 + (clamped - 1) * 4.5; // 35..53 m/s (~126..191 km/h)
+  return 27 + (clamped - 1) * 3.5; // 27..41 m/s (~97..148 km/h)
 }
 
 interface CruiserVisuals {
@@ -247,6 +254,7 @@ export class PoliceSystem {
   private trafficCooldown = 0;
   private propCooldown = 0;
   private redLightCooldown = 0;
+  private timeSinceInfraction = 0;
 
   private hasPrevPlayerPos = false;
   private prevPlayerX = 0;
@@ -514,6 +522,7 @@ export class PoliceSystem {
     this.bustedProgress = 0;
     this.cooldownProgress = 0;
     this.resultBannerTimer = 0;
+    this.timeSinceInfraction = 0;
     this.nearestDistance = Infinity;
     this.sirenIntensity = 0;
     this.sirenUrgency = 0;
@@ -611,6 +620,7 @@ export class PoliceSystem {
     this.heatPoints = Math.min(POLICE_CONFIG.MAX_HEAT_POINTS, this.heatPoints + points);
     this.heatLevel = computeHeatLevel(this.heatPoints);
     this.escapeRadius = getEscapeRadiusForHeat(Math.max(1, this.heatLevel));
+    this.timeSinceInfraction = 0;
 
     // Any new infraction restarts/maintains active pursuit and updates sighting center
     if (this.heatLevel > 0) {
@@ -633,9 +643,9 @@ export class PoliceSystem {
     playerYaw: number
   ): number | null {
     if (!this.enabled || this.trafficCooldown > 0) return null;
-    if (impact < 0.14 && playerSpeedKmh < 38) return null;
-    this.trafficCooldown = 0.85;
-    const pts = Math.round(48 + Math.min(1, impact) * 48 + Math.min(24, playerSpeedKmh * 0.12));
+    if (impact < 0.22 && playerSpeedKmh < 48) return null;
+    this.trafficCooldown = 1.8;
+    const pts = Math.round(24 + Math.min(1, impact) * 26 + Math.min(12, playerSpeedKmh * 0.06));
     return this.addHeat(pts, playerX, playerZ, playerYaw, 'traffic');
   }
 
@@ -648,10 +658,10 @@ export class PoliceSystem {
     playerYaw: number
   ): number | null {
     if (!this.enabled || this.propCooldown > 0) return null;
-    const minSpeed = kind === 'cone' ? 68 : 44;
-    if (playerSpeedKmh < minSpeed && impactSpeed < 14) return null;
-    this.propCooldown = 0.45;
-    const base = kind === 'hydrant' ? 46 : kind === 'bollard' ? 38 : kind === 'bench' ? 32 : 16;
+    const minSpeed = kind === 'cone' ? 95 : 54;
+    if (playerSpeedKmh < minSpeed && impactSpeed < 16) return null;
+    this.propCooldown = 1.1;
+    const base = kind === 'hydrant' ? 22 : kind === 'bollard' ? 18 : kind === 'bench' ? 15 : 8;
     return this.addHeat(base, playerX, playerZ, playerYaw, 'prop');
   }
 
@@ -661,8 +671,8 @@ export class PoliceSystem {
     playerZ: number,
     playerYaw: number
   ): number | null {
-    if (!this.enabled || playerSpeedKmh < 40) return null;
-    return this.addHeat(34, playerX, playerZ, playerYaw, 'billboard');
+    if (!this.enabled || playerSpeedKmh < 45) return null;
+    return this.addHeat(20, playerX, playerZ, playerYaw, 'billboard');
   }
 
   private ensureCruiserCount(playerX: number, playerZ: number, playerYaw: number): void {
@@ -702,16 +712,16 @@ export class PoliceSystem {
     const rightX = Math.cos(playerYaw);
     const rightZ = -Math.sin(playerYaw);
 
-    // Candidate offsets: mix of ahead-flanking and rear-pursuit angles around 62..95m away
+    // Candidate offsets: mix of ahead-flanking and rear-pursuit angles around 78..105m away
     const angles = [
-      { fwd: 78, side: 26 * (c.id % 2 === 0 ? 1 : -1) },
-      { fwd: -68, side: 18 * (c.id % 2 === 0 ? -1 : 1) },
-      { fwd: 34, side: 74 * (c.id % 2 === 0 ? 1 : -1) },
-      { fwd: -82, side: 0 },
+      { fwd: 92, side: 30 * (c.id % 2 === 0 ? 1 : -1) },
+      { fwd: -80, side: 20 * (c.id % 2 === 0 ? -1 : 1) },
+      { fwd: 42, side: 82 * (c.id % 2 === 0 ? 1 : -1) },
+      { fwd: -96, side: 0 },
     ];
 
-    let spawnX = playerX - fwdX * 65;
-    let spawnZ = playerZ - fwdZ * 65;
+    let spawnX = playerX - fwdX * 78;
+    let spawnZ = playerZ - fwdZ * 78;
     let foundClean = false;
 
     for (let a = 0; a < angles.length; a++) {
@@ -724,7 +734,7 @@ export class PoliceSystem {
       const colliders = getNearbyBuildingColliders(roadPt.x, roadPt.z);
 
       if (
-        dist >= 36 &&
+        dist >= 48 &&
         surf.waterSurfaceY === null &&
         !pointInsideColliders(roadPt.x, roadPt.z, colliders, 2.2)
       ) {
@@ -811,7 +821,7 @@ export class PoliceSystem {
 
     const signal = getIntersectionSignal(ix, iz, axis, elapsedSec);
     if (signal === 'red') {
-      this.redLightCooldown = 3.5;
+      this.redLightCooldown = 5.0;
       return true;
     }
     return false;
@@ -840,6 +850,20 @@ export class PoliceSystem {
     this.trafficCooldown = Math.max(0, this.trafficCooldown - clampedDt);
     this.propCooldown = Math.max(0, this.propCooldown - clampedDt);
     this.redLightCooldown = Math.max(0, this.redLightCooldown - clampedDt);
+    this.timeSinceInfraction += clampedDt;
+
+    // Gentle within-tier heat decay after a clean driving stretch so occasional bumps don't snowball to 5 stars
+    if (
+      this.heatLevel > 0 &&
+      this.heatLevel < POLICE_CONFIG.MAX_HEAT &&
+      this.timeSinceInfraction >= POLICE_CONFIG.HEAT_DECAY_DELAY_SEC
+    ) {
+      const tierFloor = Math.max(1, POLICE_CONFIG.HEAT_THRESHOLDS[this.heatLevel - 1]);
+      this.heatPoints = Math.max(
+        tierFloor,
+        this.heatPoints - POLICE_CONFIG.HEAT_DECAY_RATE_PER_SEC * clampedDt
+      );
+    }
 
     if (!this.enabled) {
       this.prevPlayerX = playerPos.x;
@@ -854,7 +878,7 @@ export class PoliceSystem {
       this.checkRedLightViolation(elapsedSec, playerPos.x, playerPos.z, playerVel, playerSpeedKmh)
     ) {
       result.redLightViolation = true;
-      const escalated = this.addHeat(60, playerPos.x, playerPos.z, playerYaw, 'red_light');
+      const escalated = this.addHeat(30, playerPos.x, playerPos.z, playerYaw, 'red_light');
       if (escalated !== null) {
         result.heatEscalatedTo = escalated;
       }
@@ -928,9 +952,9 @@ export class PoliceSystem {
       if (bump > result.policeImpact) {
         result.policeImpact = bump;
       }
-      if (bump > 0.14 && playerSpeedKmh >= 32 && c.ramCooldown <= 0) {
-        c.ramCooldown = 1.25;
-        const escalated = this.addHeat(55, playerPos.x, playerPos.z, playerYaw, 'police_ram');
+      if (bump > 0.36 && playerSpeedKmh >= 55 && c.ramCooldown <= 0) {
+        c.ramCooldown = 3.5;
+        const escalated = this.addHeat(22, playerPos.x, playerPos.z, playerYaw, 'police_ram');
         if (escalated !== null) {
           result.heatEscalatedTo = escalated;
         }
@@ -1228,17 +1252,17 @@ export class PoliceSystem {
         }
       }
 
-      const maxTurnRate = 2.85; // rad/s responsive arcade pursuit turn rate
+      const maxTurnRate = 2.35; // rad/s arcade pursuit turn rate that rewards sharp cornering
       const turnStep = Math.max(
         -maxTurnRate * dt,
-        Math.min(maxTurnRate * dt, steerDelta * 3.8 * dt)
+        Math.min(maxTurnRate * dt, steerDelta * 3.4 * dt)
       );
       c.yaw = normalizeAngle(c.yaw + turnStep);
 
       // Slow into sharp turns to avoid wide understeer into walls
-      const turnFactor = Math.max(0.45, 1 - Math.abs(steerDelta) * 0.38);
+      const turnFactor = Math.max(0.42, 1 - Math.abs(steerDelta) * 0.42);
       const effectiveTargetSpeed = desiredSpeed * turnFactor;
-      const accelRate = effectiveTargetSpeed > c.speed ? 2.8 : 5.2;
+      const accelRate = effectiveTargetSpeed > c.speed ? 2.1 : 4.8;
       c.speed += (effectiveTargetSpeed - c.speed) * Math.min(1, dt * accelRate);
     }
 
@@ -1349,10 +1373,10 @@ export class PoliceSystem {
       const relVn = relVx * nx + relVz * nz;
       if (relVn < 0) {
         policeImpact = Math.min(1, Math.abs(relVn) / 22);
-        playerVel.x -= 0.95 * relVn * nx;
-        playerVel.z -= 0.95 * relVn * nz;
-        playerVel.multiplyScalar(0.88);
-        c.speed *= 0.68;
+        playerVel.x -= 0.55 * relVn * nx;
+        playerVel.z -= 0.55 * relVn * nz;
+        playerVel.multiplyScalar(0.95);
+        c.speed *= 0.58;
       }
     }
 
