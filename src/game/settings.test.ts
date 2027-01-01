@@ -43,24 +43,30 @@ describe('SettingsStore (#9 / T-01)', () => {
 
     storage.setItem(
       'neon-apex:settings:v1',
-      JSON.stringify({ shadowQuality: 'ultra-fake', viewRadius: 99, policeEnabled: 'yes' })
+      JSON.stringify({
+        shadowQuality: 'ultra-fake',
+        viewRadius: 99,
+        policeEnabled: 'yes',
+        vehicleModel: 'spaceship',
+      })
     );
     const sanitized = new SettingsStore();
     expect(sanitized.get()).toEqual(DEFAULT_SETTINGS);
   });
 
-  it('persists presets, preserves policeEnabled, and notifies subscribers', () => {
+  it('persists presets, preserves policeEnabled and vehicleModel, and notifies subscribers', () => {
     const store = new SettingsStore();
     const listener = vi.fn();
     store.subscribe(listener);
 
-    store.update({ policeEnabled: false });
+    store.update({ policeEnabled: false, vehicleModel: 'bus' });
     store.applyPreset('low');
 
     expect(store.get()).toEqual({
       preset: 'low',
       ...GRAPHICS_PRESETS.low,
       policeEnabled: false,
+      vehicleModel: 'bus',
     });
     expect(listener).toHaveBeenCalledTimes(2);
 

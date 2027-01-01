@@ -125,4 +125,38 @@ describe('ChaseCamera', () => {
       expect(inside).toBe(false);
     }
   });
+
+  it('scales chase distance, camera height, and hood position for larger vehicles like Truck and Bus (#54)', () => {
+    const camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.25, 1900);
+    const chaseCam = new ChaseCamera();
+
+    const sports = new CarPhysics('sports');
+    sports.teleportTo(0, 18, 0);
+    chaseCam.mode = 'chase';
+    chaseCam.snap(camera, sports);
+    const sportsDist = camera.position.z - sports.position.z;
+    const sportsHeight = camera.position.y - sports.position.y;
+
+    const truck = new CarPhysics('truck');
+    truck.teleportTo(0, 18, 0);
+    chaseCam.snap(camera, truck);
+    const truckDist = camera.position.z - truck.position.z;
+    const truckHeight = camera.position.y - truck.position.y;
+
+    const bus = new CarPhysics('bus');
+    bus.teleportTo(0, 18, 0);
+    chaseCam.snap(camera, bus);
+    const busDist = camera.position.z - bus.position.z;
+    const busHeight = camera.position.y - bus.position.y;
+
+    expect(truckDist).toBeGreaterThan(sportsDist + 2);
+    expect(truckHeight).toBeGreaterThan(sportsHeight + 1);
+    expect(busDist).toBeGreaterThan(truckDist + 2.5);
+    expect(busHeight).toBeGreaterThan(truckHeight + 1.2);
+
+    // Hood camera sits near the front windshield of the long bus
+    chaseCam.mode = 'hood';
+    chaseCam.snap(camera, bus);
+    expect(bus.position.z - camera.position.z).toBeGreaterThan(3.5);
+  });
 });

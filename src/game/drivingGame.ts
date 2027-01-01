@@ -17,6 +17,7 @@ import { PedestrianSystem } from '../world/pedestrians';
 import { SkyLifeSystem } from '../world/skyDrones';
 import { CarPhysics } from '../vehicle/carPhysics';
 import { CarMesh } from '../vehicle/carMesh';
+import { getNextVehicleId } from '../vehicle/vehicleSpecs';
 import { ParticleSystem } from '../vfx/particles';
 import { VehicleVfxController } from '../vfx/vehicleVfx';
 import { EngineAudio } from '../audio/engineAudio';
@@ -125,8 +126,11 @@ export class DrivingGame {
     this.skyLife = new SkyLifeSystem();
     this.scene.add(this.skyLife.group);
 
-    this.carPhysics = new CarPhysics();
-    this.carMesh = new CarMesh();
+    this.settingsStore = new SettingsStore();
+    const initialVehicle = this.settingsStore.get().vehicleModel;
+
+    this.carPhysics = new CarPhysics(initialVehicle);
+    this.carMesh = new CarMesh(initialVehicle);
     this.scene.add(this.carMesh.group);
 
     this.particles = new ParticleSystem();
@@ -136,7 +140,6 @@ export class DrivingGame {
     this.chaseCam = new ChaseCamera();
     this.hud = new Hud();
     this.minimap = new Minimap();
-    this.settingsStore = new SettingsStore();
     const handleDialogOpenChange = (open: boolean) => {
       this.isPaused = this.settingsMenu.isOpen || this.missionMenu.isOpen || open;
       this.audio.setPaused(this.isPaused);
@@ -256,6 +259,22 @@ export class DrivingGame {
 
     // 5. Police Chases On/Off toggle
     this.police.setEnabled(settings.policeEnabled);
+
+    // 6. Switchable Player Vehicle Model
+    if (
+      this.carPhysics.vehicleId !== settings.vehicleModel ||
+      this.carMesh.getVehicleId() !== settings.vehicleModel
+    ) {
+      this.carPhysics.setVehicle(settings.vehicleModel);
+      this.carMesh.setVehicle(settings.vehicleModel);
+      this.carMesh.sync(this.carPhysics, this.sky.nightFactor, this.elapsed, 0, 0);
+      if (this.isPaused) {
+        this.chaseCam.snap(this.camera, this.carPhysics);
+      }
+      if (!isInit) {
+        this.hud.showToast(`VEHICLE: ${this.carPhysics.spec.name.toUpperCase()}`);
+      }
+    }
   }
 
   update(dt: number): void {
@@ -366,6 +385,10 @@ export class DrivingGame {
       this.weather.cycleWeather();
       this.hud.showToast(`WEATHER: ${this.weather.getToastLabel()}`);
       weatherCycledThisFrame = true;
+    }
+    if (this.input.wasPressed('KeyB')) {
+      const nextVehicle = getNextVehicleId(this.settingsStore.get().vehicleModel);
+      this.settingsStore.update({ vehicleModel: nextVehicle });
     }
     if (this.input.wasPressed('KeyV')) {
       const paintName = this.carMesh.cyclePaint();

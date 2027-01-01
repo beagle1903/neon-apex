@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import * as THREE from 'three';
 import { CarMesh } from './carMesh';
 import { CarPhysics } from './carPhysics';
+import { VEHICLE_IDS, VEHICLE_SPECS, getNextVehicleId } from './vehicleSpecs';
 
 function createMockCanvas() {
   const ctx = {
@@ -97,5 +99,61 @@ describe('CarMesh dt-independent visual smoothing (#42)', () => {
     const night = mesh.getLightingState();
     expect(night.headSpotIntensity).toBeGreaterThan(20);
     expect(night.underglowIntensity).toBeGreaterThan(2.5);
+  });
+
+  it('switches cleanly across sports, suv, truck, and bus with cached rigs, distinct footprints, livery sync, and clean disposal (#54)', () => {
+    const physics = new CarPhysics();
+    const mesh = new CarMesh('sports');
+
+    expect(getNextVehicleId('sports')).toBe('suv');
+    expect(getNextVehicleId('suv')).toBe('truck');
+    expect(getNextVehicleId('truck')).toBe('bus');
+    expect(getNextVehicleId('bus')).toBe('sports');
+
+    const lengths: Record<string, number> = {};
+    const heights: Record<string, number> = {};
+
+    for (const id of VEHICLE_IDS) {
+      physics.setVehicle(id);
+      physics.isBraking = true;
+      physics.isBoosting = true;
+      physics.damage = 40;
+      mesh.sync(physics, 1, 1.2, 0, 1 / 60);
+
+      expect(mesh.getVehicleId()).toBe(id);
+
+      // Measure bounding box of built vehicle rig to verify clearly distinct silhouettes/dimensions
+      const box = new THREE.Box3().setFromObject(mesh.group);
+      const size = box.getSize(new THREE.Vector3());
+      lengths[id] = size.z;
+      heights[id] = size.y;
+
+      const lightState = mesh.getLightingState();
+      expect(lightState.headSpotIntensity).toBeGreaterThan(20);
+      expect(lightState.underglowIntensity).toBeGreaterThan(2.5);
+    }
+
+    // Bus is markedly longer and taller than Truck, SUV, and Sports coupe
+    expect(lengths.bus).toBeGreaterThan(lengths.truck + 2.5);
+    expect(lengths.truck).toBeGreaterThan(lengths.sports + 0.8);
+    expect(heights.bus).toBeGreaterThan(heights.truck);
+    expect(heights.truck).toBeGreaterThan(heights.sports + 0.8);
+    expect(heights.suv).toBeGreaterThan(heights.sports + 0.3);
+
+    // Switching back reuses cached rigs without rebuilding
+    expect(mesh.getCachedVehicleCount()).toBe(4);
+    mesh.setVehicle('sports');
+    expect(mesh.getCachedVehicleCount()).toBe(4);
+
+    // Paint livery cycling works across switched models
+    const nextPaint = mesh.cyclePaint();
+    expect(nextPaint).toBe('MIDNIGHT COBALT');
+    mesh.setVehicle('bus');
+    expect(mesh.getLiveryName()).toBe('MIDNIGHT COBALT');
+    expect(VEHICLE_SPECS.bus.name).toBe('Metro Bus');
+
+    // Clean WebGL lifecycle disposal
+    mesh.dispose();
+    expect(mesh.getCachedVehicleCount()).toBe(0);
   });
 });

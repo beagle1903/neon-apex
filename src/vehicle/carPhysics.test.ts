@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CarPhysics } from './carPhysics';
+import { VEHICLE_SPECS } from './vehicleSpecs';
 import { CITY_CONFIG, LANDMARK_CYLINDER_COLLIDERS } from '../world/cityData';
 import {
   POND_WATER_Y,
@@ -313,5 +314,111 @@ describe('CarPhysics — Urban/Harbor Landmark Colliders & Bridge Approach Guard
       expect(car.position.x).toBeLessThanOrEqual(CITY_CONFIG.BRIDGE_HALF_WIDTH - 1.49);
       expect(car.isSubmerged).toBe(false);
     }
+  });
+});
+
+describe('CarPhysics — Switchable Vehicle Specs & Handling (#54)', () => {
+  it('updates wheel offsets, ride height, and collision footprint when switching vehicles live', () => {
+    const car = new CarPhysics('sports');
+    car.teleportTo(0, 18, 0);
+    const groundY = sampleSurface(0, 18).height;
+
+    expect(car.getRideHeight()).toBe(VEHICLE_SPECS.sports.rideHeight);
+
+    car.setVehicle('truck');
+    expect(car.vehicleId).toBe('truck');
+    expect(car.getRideHeight()).toBe(VEHICLE_SPECS.truck.rideHeight);
+    expect(car.position.y).toBeCloseTo(groundY + VEHICLE_SPECS.truck.rideHeight, 2);
+    expect(car.wheels[0].localOffset.z).toBe(VEHICLE_SPECS.truck.frontAxleZ);
+    expect(car.wheels[2].localOffset.z).toBe(VEHICLE_SPECS.truck.rearAxleZ);
+
+    car.setVehicle('bus');
+    expect(car.vehicleId).toBe('bus');
+    expect(car.wheels[2].localOffset.z - car.wheels[0].localOffset.z).toBeGreaterThan(5.0);
+
+    // Orientation-aware multi-circle footprint stops the long Bus nose-first at full front bumper length (~4.65m)
+    const frontExtent =
+      Math.abs(Math.min(...VEHICLE_SPECS.bus.collisionCircleOffsets)) +
+      VEHICLE_SPECS.bus.collisionRadius;
+    const rearExtent =
+      Math.max(...VEHICLE_SPECS.bus.collisionCircleOffsets) + VEHICLE_SPECS.bus.collisionRadius;
+    expect(frontExtent).toBeGreaterThanOrEqual(4.55);
+    expect(rearExtent).toBeGreaterThanOrEqual(4.6);
+
+    const frontProp: PropCollider = {
+      x: 0,
+      z: 11.8,
+      baseY: 0,
+      topY: 12,
+      radius: 1.0,
+      kind: 'rock',
+    };
+    car.teleportTo(0, 18, 0);
+    car.velocity.set(0, 0, -24);
+    const noseEv = car.update(0.05, IDLE_CONTROLS, [frontProp]);
+    expect(noseEv.propImpact).toBeGreaterThan(0.3);
+    expect(car.position.z - frontProp.z).toBeGreaterThanOrEqual(
+      frontExtent + frontProp.radius - 0.05
+    );
+
+    // Backing up tail-first stops the rear overhang before penetrating obstacles
+    const rearProp: PropCollider = {
+      x: 0,
+      z: 24.2,
+      baseY: 0,
+      topY: 12,
+      radius: 1.0,
+      kind: 'rock',
+    };
+    car.teleportTo(0, 18, 0);
+    car.velocity.set(0, 0, 22);
+    const tailEv = car.update(0.05, IDLE_CONTROLS, [rearProp]);
+    expect(tailEv.propImpact).toBeGreaterThan(0.3);
+    expect(rearProp.z - car.position.z).toBeGreaterThanOrEqual(rearExtent + rearProp.radius - 0.05);
+
+    // Rotating the Bus 90 degrees (facing -X) aligns its elongated collision circles along X
+    const westProp: PropCollider = {
+      x: -6.2,
+      z: 18,
+      baseY: 0,
+      topY: 12,
+      radius: 1.0,
+      kind: 'rock',
+    };
+    car.teleportTo(0, 18, Math.PI / 2);
+    car.velocity.set(-24, 0, 0);
+    const turnedEv = car.update(0.05, IDLE_CONTROLS, [westProp]);
+    expect(turnedEv.propImpact).toBeGreaterThan(0.3);
+    expect(car.position.x - westProp.x).toBeGreaterThanOrEqual(
+      frontExtent + westProp.radius - 0.05
+    );
+
+    // Driving the Bus nose-first toward the Start/Finish Arch pillar AABB at (-11.4, 0) stops before the nose penetrates
+    car.teleportTo(-11.4, 5.4, 0);
+    car.velocity.set(0, 0, -24);
+    const archEv = car.update(0.05, IDLE_CONTROLS);
+    expect(archEv.wallImpact).toBeGreaterThan(0.3);
+    expect(car.position.z).toBeGreaterThanOrEqual(frontExtent + 0.5);
+  });
+
+  it('gives Sports GT3 faster acceleration and higher top speed than Metro Bus', () => {
+    const runSprint = (id: 'sports' | 'suv' | 'truck' | 'bus') => {
+      const car = new CarPhysics(id);
+      car.teleportTo(0, 18, 0);
+      for (let i = 0; i < 120; i++) {
+        car.update(0.05, { throttle: 1, steer: 0, handbrake: false, boost: false });
+      }
+      return car.speedKmh;
+    };
+
+    const sportsSpeed = runSprint('sports');
+    const suvSpeed = runSprint('suv');
+    const truckSpeed = runSprint('truck');
+    const busSpeed = runSprint('bus');
+
+    expect(sportsSpeed).toBeGreaterThan(suvSpeed);
+    expect(suvSpeed).toBeGreaterThan(truckSpeed);
+    expect(truckSpeed).toBeGreaterThan(busSpeed);
+    expect(busSpeed).toBeGreaterThan(95);
   });
 });
