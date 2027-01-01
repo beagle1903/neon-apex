@@ -20,19 +20,21 @@ describe('PoliceSystem', () => {
     expect(computeHeatLevel(1)).toBe(1);
     expect(computeHeatLevel(99)).toBe(1);
     expect(computeHeatLevel(100)).toBe(2);
-    expect(computeHeatLevel(250)).toBe(3);
-    expect(computeHeatLevel(350)).toBe(4);
-    expect(computeHeatLevel(400)).toBe(5);
+    expect(computeHeatLevel(259)).toBe(2);
+    expect(computeHeatLevel(260)).toBe(3);
+    expect(computeHeatLevel(480)).toBe(4);
+    expect(computeHeatLevel(760)).toBe(5);
     expect(computeHeatLevel(999)).toBe(5);
 
     expect(computeHeatTierProgress(0)).toBe(0);
     expect(computeHeatTierProgress(50)).toBeCloseTo(0.5, 4);
-    expect(computeHeatTierProgress(450)).toBe(1);
+    expect(computeHeatTierProgress(180)).toBeCloseTo(0.5, 4);
+    expect(computeHeatTierProgress(800)).toBe(1);
 
     expect(getTargetCruiserCount(0)).toBe(0);
     expect(getTargetCruiserCount(1)).toBe(1);
     expect(getTargetCruiserCount(2)).toBe(2);
-    expect(getTargetCruiserCount(3)).toBe(3);
+    expect(getTargetCruiserCount(3)).toBe(2);
     expect(getTargetCruiserCount(4)).toBe(3);
     expect(getTargetCruiserCount(5)).toBe(4);
 
@@ -41,6 +43,10 @@ describe('PoliceSystem', () => {
       expect(getCooldownDurationForHeat(h + 1)).toBeGreaterThan(getCooldownDurationForHeat(h));
       expect(getCruiserMaxSpeedForHeat(h + 1)).toBeGreaterThan(getCruiserMaxSpeedForHeat(h));
     }
+
+    // Playable top-speed cap: cruisers remain outrunnable even at Heat 5
+    expect(getCruiserMaxSpeedForHeat(1)).toBeLessThanOrEqual(30);
+    expect(getCruiserMaxSpeedForHeat(5)).toBeLessThanOrEqual(42);
   });
 
   it('generates zero Heat when Police is toggled OFF and clears active pursuits cleanly', () => {
@@ -58,10 +64,10 @@ describe('PoliceSystem', () => {
 
     // Re-enable, escalate to Heat 3, then toggle OFF mid-pursuit
     police.setEnabled(true);
-    police.addHeat(240, 0, 0, 0, 'traffic');
+    police.addHeat(280, 0, 0, 0, 'traffic');
     expect(police.getHeatLevel()).toBe(3);
     expect(police.getState()).toBe('pursuit');
-    expect(police.getTelemetry().activeUnits).toBe(3);
+    expect(police.getTelemetry().activeUnits).toBe(2);
     expect(police.getMinimapOverlay().active).toBe(true);
 
     police.setEnabled(false);
@@ -72,7 +78,7 @@ describe('PoliceSystem', () => {
     expect(police.getMinimapOverlay().active).toBe(false);
   });
 
-  it('escalates Heat from Level 1 to Level 5 via traffic crashes and heavy prop smashes', () => {
+  it('escalates Heat gradually from Level 1 to Level 5 without spiking to 5 stars from a few bumps (#62)', () => {
     const police = new PoliceSystem();
     const pos = new THREE.Vector3(0, 4.7, 18);
     const vel = new THREE.Vector3(0, 0, -25);
@@ -81,19 +87,54 @@ describe('PoliceSystem', () => {
     expect(lvl1).toBe(1);
     expect(police.getTelemetry().activeUnits).toBe(1);
 
-    // Advance past traffic/prop cooldowns and stack infractions to Heat 5
+    // 3 typical traffic/prop infractions should stay at low/mid heat (never jumping straight to 5 stars)
     let t = 1;
-    for (let i = 0; i < 6; i++) {
-      for (let s = 0; s < 20; s++) {
+    for (let i = 0; i < 3; i++) {
+      for (let s = 0; s < 40; s++) {
         t += 0.05;
         police.update(0.05, t, pos, vel, 0, 95, 0.2);
       }
-      police.reportTrafficCrash(0.85, 130, pos.x, pos.z, 0);
-      police.reportPropSmash('hydrant', 22, 110, pos.x, pos.z, 0);
+      police.reportTrafficCrash(0.55, 90, pos.x, pos.z, 0);
+      police.reportPropSmash('hydrant', 20, 95, pos.x, pos.z, 0);
+    }
+    expect(police.getHeatLevel()).toBeGreaterThanOrEqual(2);
+    expect(police.getHeatLevel()).toBeLessThanOrEqual(3);
+
+    // Sustained reckless mayhem across many infractions still climbs all the way to Heat 5
+    for (let i = 0; i < 12; i++) {
+      for (let s = 0; s < 40; s++) {
+        t += 0.05;
+        police.update(0.05, t, pos, vel, 0, 130, 0.2);
+      }
+      police.reportTrafficCrash(0.9, 140, pos.x, pos.z, 0);
+      police.reportPropSmash('hydrant', 24, 120, pos.x, pos.z, 0);
     }
 
     expect(police.getHeatLevel()).toBe(5);
     expect(police.getTelemetry().activeUnits).toBe(4);
+  });
+
+  it('decays excess within-tier heat progress after clean driving without dropping active pursuit tier (#62)', () => {
+    const police = new PoliceSystem();
+    // Drive cleanly along the open southern highway (outside city red-light intersections)
+    const pos = new THREE.Vector3(0, 4.7, 900);
+    const vel = new THREE.Vector3(0, 0, 24);
+
+    police.addHeat(190, pos.x, pos.z, Math.PI, 'traffic'); // Mid Heat 2 (100..260)
+    const initialProgress = police.getTelemetry().heatProgress;
+    expect(police.getHeatLevel()).toBe(2);
+    expect(initialProgress).toBeGreaterThan(0.5);
+
+    // Drive cleanly for 10 seconds with no new infractions
+    let t = 0;
+    for (let i = 0; i < 200; i++) {
+      t += 0.05;
+      pos.z += 24 * 0.05;
+      police.update(0.05, t, pos, vel, Math.PI, 86, 0.1);
+    }
+
+    expect(police.getHeatLevel()).toBe(2);
+    expect(police.getTelemetry().heatProgress).toBeLessThan(initialProgress);
   });
 
   it('triggers Heat on high-speed red-light running inside Neo Metro City but ignores green or slow crossings', () => {
@@ -216,18 +257,18 @@ describe('PoliceSystem', () => {
     }
   });
 
-  it('fills the Busted bar over 3 seconds when pinned at low speed near a cruiser and triggers BUSTED', () => {
+  it('fills the Busted bar over 4 seconds when pinned at low speed near a cruiser and triggers BUSTED', () => {
     const police = new PoliceSystem();
     const playerPos = new THREE.Vector3(0, 4.7, 0);
     const stoppedVel = new THREE.Vector3(0, 0, 0);
 
     police.addHeat(110, playerPos.x, playerPos.z, 0, 'traffic'); // Heat 2
 
-    // Simulate until a cruiser closes in and pins the stationary player for 3 seconds
+    // Simulate until a cruiser closes in and pins the stationary player for BUSTED_DURATION_SEC
     let t = 0;
     let bustedResult = null;
     let sawPartialBusted = false;
-    for (let i = 0; i < 240; i++) {
+    for (let i = 0; i < 360; i++) {
       t += 0.05;
       const res = police.update(0.05, t, playerPos, stoppedVel, 0, 0, 0.2);
       const bp = police.getTelemetry().bustedProgress;

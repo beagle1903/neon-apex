@@ -156,4 +156,27 @@ describe('CarMesh dt-independent visual smoothing (#42)', () => {
     mesh.dispose();
     expect(mesh.getCachedVehicleCount()).toBe(0);
   });
+
+  it('keeps default sports car geometry streamlined while giving the Curved SUV richer detail (#59, #60)', () => {
+    const countVertices = (root: THREE.Object3D): number => {
+      let total = 0;
+      root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          const pos = obj.geometry.getAttribute('position');
+          if (pos) total += pos.count;
+        }
+      });
+      return total;
+    };
+
+    const mesh = new CarMesh('sports');
+    const sportsVerts = countVertices(mesh.group);
+
+    mesh.setVehicle('suv');
+    const suvVerts = countVertices(mesh.group);
+
+    // Curved SUV now carries visibly richer sculpted/cabin detail than the streamlined sports car
+    expect(suvVerts).toBeGreaterThan(sportsVerts);
+    mesh.dispose();
+  });
 });

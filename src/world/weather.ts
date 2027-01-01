@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { CITY_CONFIG } from './cityData';
 
-export type WeatherBaseState = 'clear' | 'fog' | 'rain' | 'storm';
-export type WeatherState = WeatherBaseState | 'snow';
+export type WeatherBaseState = 'clear' | 'fog' | 'rain' | 'storm' | 'snow';
+export type WeatherState = WeatherBaseState;
 
 export interface WeatherAtmosphere {
   state: WeatherState;
@@ -24,7 +24,7 @@ export interface WeatherUpdateEvents {
 
 export const ALPINE_SNOW_Z: number = CITY_CONFIG.BAY_END_Z; // -920
 
-const BASE_WEATHER_CYCLE: readonly WeatherBaseState[] = ['clear', 'fog', 'rain', 'storm'];
+const BASE_WEATHER_CYCLE: readonly WeatherBaseState[] = ['clear', 'fog', 'rain', 'storm', 'snow'];
 
 interface WeatherTargets {
   wetness: number;
@@ -41,10 +41,10 @@ function getTargets(baseState: WeatherBaseState, effectiveState: WeatherState): 
     return {
       wetness: heavy ? 0.28 : 0.2,
       snowFactor: 1.0,
-      fogFactor: heavy ? 0.72 : 0.5,
+      fogFactor: heavy ? 0.72 : 0.48,
       overcastFactor: heavy ? 0.72 : 0.52,
-      precipIntensity: heavy ? 1.0 : 0.76,
-      windStrength: heavy ? 0.82 : 0.38,
+      precipIntensity: heavy ? 1.0 : 0.8,
+      windStrength: heavy ? 0.82 : 0.4,
     };
   }
 
@@ -286,7 +286,9 @@ export class WeatherSystem {
 
   getToastLabel(): string {
     if (this.effectiveState === 'snow') {
-      return this.baseState === 'storm' ? 'ALPINE BLIZZARD' : 'ALPINE SNOW';
+      if (this.baseState === 'storm') return 'ALPINE BLIZZARD';
+      if (this.inAlpine && this.baseState === 'rain') return 'ALPINE SNOW';
+      return 'SNOW';
     }
     return this.getBadgeLabel();
   }
@@ -343,6 +345,9 @@ export class WeatherSystem {
   }
 
   private resolveEffectiveState(base: WeatherBaseState, inAlpine: boolean): WeatherState {
+    if (base === 'snow') {
+      return 'snow';
+    }
     if (inAlpine && (base === 'rain' || base === 'storm')) {
       return 'snow';
     }
