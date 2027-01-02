@@ -273,6 +273,16 @@ describe('AmbientLifeSystem — Smarter Traffic, Horns & Highways (T-09/T-10/T-1
     expect(tireSize.y).toBeCloseTo(2.0, 1);
     expect(tireSize.z).toBeCloseTo(2.0, 1);
 
+    // Sidewall faces must leave an open annular cavity (r < 0.64) so alloy spokes are never occluded
+    const tirePos = wheels.tire.getAttribute('position');
+    for (let i = 0; i < tirePos.count; i++) {
+      const absX = Math.abs(tirePos.getX(i));
+      const radial = Math.hypot(tirePos.getY(i), tirePos.getZ(i));
+      if (absX > 0.35) {
+        expect(radial).toBeGreaterThanOrEqual(0.63);
+      }
+    }
+
     disposeTrafficKindGeometries(all);
     wheels.tire.dispose();
     wheels.rim.dispose();

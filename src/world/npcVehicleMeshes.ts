@@ -230,37 +230,102 @@ function addSideMirrors(
 }
 
 /**
+ * Builds a tire geometry along the X-axis with open annular sidewalls (radius rimR..outerR)
+ * and a deeply recessed inner backing drum so 5-spoke rims and brake rotors remain unoccluded.
+ */
+function buildOpenTireGeometry(
+  outerR: number,
+  rimR: number,
+  halfW: number,
+  treadHalfW: number,
+  radialSegments: number
+): THREE.BufferGeometry {
+  const sidewallR = outerR * 0.92;
+  const shoulderW = halfW - treadHalfW;
+  const shoulderMidX = treadHalfW + shoulderW * 0.5;
+
+  // Open-ended tread barrel
+  const tread = new THREE.CylinderGeometry(outerR, outerR, treadHalfW * 2, radialSegments, 1, true);
+  tread.rotateZ(Math.PI / 2);
+
+  // Open-ended chamfered shoulders (rotateZ(PI/2) maps +Y/rTop -> -X and -Y/rBottom -> +X)
+  const shoulderRight = new THREE.CylinderGeometry(
+    outerR,
+    sidewallR,
+    shoulderW,
+    radialSegments,
+    1,
+    true
+  );
+  shoulderRight.rotateZ(Math.PI / 2);
+  shoulderRight.translate(shoulderMidX, 0, 0);
+
+  const shoulderLeft = new THREE.CylinderGeometry(
+    sidewallR,
+    outerR,
+    shoulderW,
+    radialSegments,
+    1,
+    true
+  );
+  shoulderLeft.rotateZ(Math.PI / 2);
+  shoulderLeft.translate(-shoulderMidX, 0, 0);
+
+  // Annular sidewall faces with a real center opening (rimR..sidewallR) so spokes are visible
+  const ringRight = new THREE.RingGeometry(rimR, sidewallR, radialSegments);
+  ringRight.rotateY(Math.PI / 2);
+  ringRight.translate(halfW, 0, 0);
+
+  const ringLeft = new THREE.RingGeometry(rimR, sidewallR, radialSegments);
+  ringLeft.rotateY(-Math.PI / 2);
+  ringLeft.translate(-halfW, 0, 0);
+
+  // Deeply recessed dark inner backing drum behind the spokes/rotor
+  const recessW = halfW * 1.24;
+  const backingDrum = makeCylinder(
+    rimR * 1.01,
+    rimR * 1.01,
+    recessW,
+    radialSegments,
+    0,
+    0,
+    0,
+    0,
+    0,
+    Math.PI / 2
+  );
+
+  return normalizeAndMerge([tread, shoulderRight, shoulderLeft, ringRight, ringLeft, backingDrum]);
+}
+
+/**
  * Shared unit-radius traffic wheel geometries (radius = 1, width = 1, axle along X).
  * Scale each instance by (wheelWidth, wheelRadius, wheelRadius) and place at y = wheelRadius.
  */
 export function buildTrafficWheelGeometries(): TrafficWheelGeometries {
-  const tireParts: THREE.BufferGeometry[] = [];
-  // Main rubber tread barrel + chamfered sidewalls + dark recessed inner barrel behind spokes
-  tireParts.push(makeCylinder(1.0, 1.0, 0.78, 12, 0, 0, 0, 0, 0, Math.PI / 2));
-  tireParts.push(makeCylinder(0.92, 1.0, 0.11, 12, 0.445, 0, 0, 0, 0, Math.PI / 2));
-  tireParts.push(makeCylinder(1.0, 0.92, 0.11, 12, -0.445, 0, 0, 0, 0, Math.PI / 2));
-  tireParts.push(makeCylinder(0.66, 0.66, 0.92, 12, 0, 0, 0, 0, 0, Math.PI / 2));
+  const rimR = 0.64;
+  const tire = buildOpenTireGeometry(1.0, rimR, 0.5, 0.39, 12);
 
   const rimParts: THREE.BufferGeometry[] = [];
-  // Bright outer rim lip rings on both faces + center hubcap + 5 distinct alloy spokes
-  const lipLeft = new THREE.TorusGeometry(0.64, 0.055, 6, 14);
+  // Bright outer rim lip rings framing the open sidewall cavity + center hubcap + 5 alloy spokes
+  const lipLeft = new THREE.TorusGeometry(rimR, 0.05, 6, 14);
   lipLeft.rotateY(Math.PI / 2);
-  lipLeft.translate(-0.46, 0, 0);
-  const lipRight = new THREE.TorusGeometry(0.64, 0.055, 6, 14);
+  lipLeft.translate(-0.47, 0, 0);
+  const lipRight = new THREE.TorusGeometry(rimR, 0.05, 6, 14);
   lipRight.rotateY(Math.PI / 2);
-  lipRight.translate(0.46, 0, 0);
+  lipRight.translate(0.47, 0, 0);
   rimParts.push(lipLeft, lipRight);
-  rimParts.push(makeCylinder(0.22, 0.22, 1.02, 10, 0, 0, 0, 0, 0, Math.PI / 2));
+  rimParts.push(makeCylinder(0.21, 0.21, 0.98, 10, 0, 0, 0, 0, 0, Math.PI / 2));
   for (let s = 0; s < 5; s++) {
     const angle = (s * Math.PI * 2) / 5;
-    const spoke = new THREE.BoxGeometry(0.98, 0.6, 0.13);
+    const spoke = new THREE.BoxGeometry(0.92, 0.61, 0.13);
     spoke.translate(0, 0.31, 0);
     spoke.rotateX(angle);
     rimParts.push(spoke);
   }
 
   return {
-    tire: normalizeAndMerge(tireParts),
+    tire,
     rim: normalizeAndMerge(rimParts),
   };
 }
@@ -929,34 +994,29 @@ export function buildPoliceInterceptorGeometries(): PoliceInterceptorGeometries 
   blueLightbar.push(makeBox(0.22, 0.07, 0.06, 0.24, 0.68, -2.33));
   blueLightbar.push(makeBox(0.18, 0.06, 0.06, 0.34, 1.3, 1.02));
 
-  // 8. Pursuit interceptor wheels (tire + deep-dish 5-spoke pursuit rim + inner brake rotor)
+  // 8. Pursuit interceptor wheels (open-sidewall tire + deep-dish 5-spoke rim + visible brake rotor)
   const rimR = wheelRadius * 0.65;
-  const tireParts: THREE.BufferGeometry[] = [
-    makeCylinder(wheelRadius, wheelRadius, 0.22, 14, 0, 0, 0, 0, 0, Math.PI / 2),
-    makeCylinder(wheelRadius * 0.92, wheelRadius, 0.035, 14, 0.127, 0, 0, 0, 0, Math.PI / 2),
-    makeCylinder(wheelRadius, wheelRadius * 0.92, 0.035, 14, -0.127, 0, 0, 0, 0, Math.PI / 2),
-    makeCylinder(rimR * 1.02, rimR * 1.02, 0.24, 14, 0, 0, 0, 0, 0, Math.PI / 2),
-  ];
-  const rimLipL = new THREE.TorusGeometry(rimR, 0.022, 6, 14);
+  const wheelTire = buildOpenTireGeometry(wheelRadius, rimR, 0.145, 0.11, 14);
+  const rimLipL = new THREE.TorusGeometry(rimR, 0.02, 6, 14);
   rimLipL.rotateY(Math.PI / 2);
-  rimLipL.translate(-0.132, 0, 0);
-  const rimLipR = new THREE.TorusGeometry(rimR, 0.022, 6, 14);
+  rimLipL.translate(-0.136, 0, 0);
+  const rimLipR = new THREE.TorusGeometry(rimR, 0.02, 6, 14);
   rimLipR.rotateY(Math.PI / 2);
-  rimLipR.translate(0.132, 0, 0);
+  rimLipR.translate(0.136, 0, 0);
   const rimParts: THREE.BufferGeometry[] = [
     rimLipL,
     rimLipR,
-    makeCylinder(rimR * 0.4, rimR * 0.4, 0.295, 10, 0, 0, 0, 0, 0, Math.PI / 2),
+    makeCylinder(rimR * 0.4, rimR * 0.4, 0.288, 10, 0, 0, 0, 0, 0, Math.PI / 2),
   ];
   for (let s = 0; s < 5; s++) {
     const angle = (s * Math.PI * 2) / 5;
-    const spoke = new THREE.BoxGeometry(0.28, rimR * 0.92, 0.052);
+    const spoke = new THREE.BoxGeometry(0.272, rimR * 0.94, 0.052);
     spoke.translate(0, rimR * 0.48, 0);
     spoke.rotateX(angle);
     rimParts.push(spoke);
   }
   const rotorParts: THREE.BufferGeometry[] = [
-    makeCylinder(rimR * 0.82, rimR * 0.82, 0.14, 12, 0, 0, 0, 0, 0, Math.PI / 2),
+    makeCylinder(rimR * 0.82, rimR * 0.82, 0.216, 12, 0, 0, 0, 0, 0, Math.PI / 2),
   ];
 
   return {
@@ -971,7 +1031,7 @@ export function buildPoliceInterceptorGeometries(): PoliceInterceptorGeometries 
     taillight: normalizeAndMerge(taillight),
     redLightbar: normalizeAndMerge(redLightbar),
     blueLightbar: normalizeAndMerge(blueLightbar),
-    wheelTire: normalizeAndMerge(tireParts),
+    wheelTire,
     wheelRim: normalizeAndMerge(rimParts),
     wheelRotor: normalizeAndMerge(rotorParts),
     wheelOffsets,

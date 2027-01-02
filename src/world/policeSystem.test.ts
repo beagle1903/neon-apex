@@ -13,6 +13,10 @@ import {
 import { getIntersectionSignal, TRAFFIC_LIGHT_CONFIG } from './trafficLights';
 import { getNearbyBuildingColliders } from './cityData';
 import { sampleSurface } from './worldData';
+import {
+  buildPoliceInterceptorGeometries,
+  disposePoliceInterceptorGeometries,
+} from './npcVehicleMeshes';
 
 describe('PoliceSystem', () => {
   it('computes Heat levels, cruiser counts, escape radius, and cooldown scaling monotonically', () => {
@@ -379,6 +383,19 @@ describe('PoliceSystem', () => {
     expect(totalVerticesPerCruiser).toBeGreaterThan(1500);
     // 11 static/lightbar shared geometries + 3 shared wheel geometries = 14 unique geometries across all 4 cruisers
     expect(uniqueGeos.size).toBe(14);
+
+    // Police tire sidewalls must leave an open annular cavity so 5-spoke pursuit rims & rotors are visible
+    const policeGeos = buildPoliceInterceptorGeometries();
+    const tirePos = policeGeos.wheelTire.getAttribute('position');
+    const rimOpening = policeGeos.wheelRadius * 0.65;
+    for (let i = 0; i < tirePos.count; i++) {
+      const absX = Math.abs(tirePos.getX(i));
+      const radial = Math.hypot(tirePos.getY(i), tirePos.getZ(i));
+      if (absX > 0.1) {
+        expect(radial).toBeGreaterThanOrEqual(rimOpening - 0.005);
+      }
+    }
+    disposePoliceInterceptorGeometries(policeGeos);
 
     expect(() => police.dispose()).not.toThrow();
   });
