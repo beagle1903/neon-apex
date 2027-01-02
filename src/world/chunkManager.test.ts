@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { ChunkManager } from './chunkManager';
 import { getNearbyBuildingColliders } from './cityData';
 import { SkyLifeSystem } from './skyDrones';
+import { WORLD_CONFIG, getChunkGate, getRoadCenterX, getRoadSlopeX } from './worldData';
 
 function createMockCanvas() {
   const ctx = {
@@ -232,5 +233,75 @@ describe('ChunkManager GPU Disposal & Batched City Signals (#40, #41)', () => {
       const distZ = Math.min(Math.abs(p.z - 0), Math.abs(p.z + 80));
       expect(Math.min(distX, distZ)).toBeGreaterThan(12);
     }
+  });
+
+  it('orients rendered highway boost gate meshes perpendicular to curved lanes, seats bases below grade, and triggers pickup across lane width (#68)', () => {
+    // Pick a strongly curving Alpine highway boost gate chunk
+    let targetGate = null;
+    for (let cz = -24; cz <= -14; cz += 2) {
+      const z = (cz + 0.5) * WORLD_CONFIG.CHUNK_SIZE;
+      const roadX = getRoadCenterX(z);
+      const cx = Math.floor(roadX / WORLD_CONFIG.CHUNK_SIZE);
+      const g = getChunkGate(cx, cz);
+      if (g && Math.abs(getRoadSlopeX(g.z)) > 0.35) {
+        targetGate = g;
+        break;
+      }
+    }
+    expect(targetGate).not.toBeNull();
+    const gate = targetGate!;
+
+    const cm = new ChunkManager();
+    cm.setViewRadius(1);
+    cm.initAround(gate.x, gate.z);
+
+    // Locate the rendered TorusGeometry boost gate mesh near gate.x/gate.z
+    let gateMesh: THREE.Mesh | null = null;
+    cm.group.traverse((obj) => {
+      if (
+        obj instanceof THREE.Mesh &&
+        obj.geometry instanceof THREE.TorusGeometry &&
+        Math.hypot(obj.position.x - gate.x, obj.position.z - gate.z) < 0.5
+      ) {
+        gateMesh = obj;
+      }
+    });
+    expect(gateMesh).not.toBeNull();
+    const mesh = gateMesh!;
+
+    // Geometry must be shared so streaming chunks never re-allocate or leak GPU buffers
+    expect(cm.sharedGeometries.has(mesh.geometry)).toBe(true);
+
+    // Compute world-space arch endpoints and verify they straddle the full highway perpendicularly
+    mesh.updateMatrixWorld(true);
+    const dxdz = getRoadSlopeX(gate.z);
+    const len = Math.hypot(1, dxdz);
+    const tangent = new THREE.Vector3(dxdz / len, 0, 1 / len);
+
+    const posAttr = mesh.geometry.getAttribute('position');
+    let minWorldY = Infinity;
+    let maxWorldY = -Infinity;
+    const v = new THREE.Vector3();
+    for (let i = 0; i < posAttr.count; i++) {
+      v.fromBufferAttribute(posAttr, i).applyMatrix4(mesh.matrixWorld);
+      if (v.y < minWorldY) minWorldY = v.y;
+      if (v.y > maxWorldY) maxWorldY = v.y;
+    }
+
+    // Bases must embed below road centerline grade so neither leg floats on slopes; apex clears tall vehicles
+    expect(minWorldY).toBeLessThan(gate.y - 0.5);
+    expect(maxWorldY).toBeGreaterThan(gate.y + 7.5);
+
+    // Arch local +X axis in world space must be perpendicular to the highway tangent
+    const worldSpanDir = new THREE.Vector3(1, 0, 0).applyQuaternion(mesh.quaternion).normalize();
+    expect(Math.abs(worldSpanDir.dot(tangent))).toBeLessThan(1e-6);
+
+    // Driving through the outer lane (+6.5m from centerline along the arch span) must trigger pickup once
+    const outerLaneX = gate.x + worldSpanDir.x * 6.5;
+    const outerLaneZ = gate.z + worldSpanDir.z * 6.5;
+    const hit = cm.checkGatePickup(outerLaneX, gate.y, outerLaneZ);
+    expect(hit?.id).toBe(gate.id);
+    // Already collected -> does not trigger again
+    expect(cm.checkGatePickup(gate.x, gate.y, gate.z)).toBeNull();
   });
 });
