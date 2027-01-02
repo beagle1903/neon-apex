@@ -326,12 +326,7 @@ export class DrivingGame {
       teleportedThisFrame = true;
     } else if (this.input.wasPressed('Digit3')) {
       this.missions.cancelMission();
-      this.teleportAndLoad(
-        getRoadCenterX(-965),
-        -965,
-        -getRoadYaw(-965),
-        'ALPINE MOUNTAIN HIGHWAY'
-      );
+      this.teleportAndLoad(getRoadCenterX(-965), -965, getRoadYaw(-965), 'ALPINE MOUNTAIN HIGHWAY');
       teleportedThisFrame = true;
     } else if (this.input.wasPressed('Digit4')) {
       this.missions.cancelMission();

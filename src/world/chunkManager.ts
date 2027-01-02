@@ -179,6 +179,7 @@ export class ChunkManager {
   private readonly postGeo: THREE.BoxGeometry;
   private readonly postMat: THREE.MeshStandardMaterial;
   private readonly rampMat: THREE.MeshStandardMaterial;
+  private readonly gateRingGeo: THREE.TorusGeometry;
   private readonly gateMatActive: THREE.MeshStandardMaterial;
   private readonly gateMatCollected: THREE.MeshStandardMaterial;
 
@@ -430,6 +431,11 @@ export class ChunkManager {
       side: THREE.DoubleSide,
     });
 
+    // Boost gate arch straddles the full 15m highway asphalt onto the shoulders (±8.4m)
+    // and extends 0.18 rad (~1.5m) below road level on both sides so legs seat cleanly on slopes
+    this.gateRingGeo = new THREE.TorusGeometry(8.4, 0.42, 10, 32, Math.PI + 0.36);
+    this.gateRingGeo.rotateZ(-0.18);
+
     this.gateMatActive = new THREE.MeshStandardMaterial({
       color: 0x4ade80,
       emissive: 0x22c55e,
@@ -472,6 +478,7 @@ export class ChunkManager {
       this.cactusArmGeo,
       this.rockGeo,
       this.postGeo,
+      this.gateRingGeo,
     ]);
 
     // Pre-allocate up to 11x11 missing chunk slots (max viewRadius = 5) for zero-alloc streaming updates
@@ -1092,10 +1099,12 @@ export class ChunkManager {
     const gate = getChunkGate(cx, cz);
     let gateRing: THREE.Mesh | undefined;
     if (gate) {
-      const ringGeo = new THREE.TorusGeometry(6.0, 0.38, 10, 28, Math.PI);
       const isCollected = this.collectedGates.has(gate.id);
-      gateRing = new THREE.Mesh(ringGeo, isCollected ? this.gateMatCollected : this.gateMatActive);
-      gateRing.position.set(gate.x, gate.y + 0.2, gate.z);
+      gateRing = new THREE.Mesh(
+        this.gateRingGeo,
+        isCollected ? this.gateMatCollected : this.gateMatActive
+      );
+      gateRing.position.set(gate.x, gate.y + 0.1, gate.z);
       gateRing.rotation.y = gate.yaw;
       group.add(gateRing);
     }

@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { CITY_CONFIG, getBridgeHeight } from './cityData';
-import { POND_WATER_Y, getCanyonRoadCenterZ, sampleSurface } from './worldData';
+import {
+  POND_WATER_Y,
+  WORLD_CONFIG,
+  getCanyonRoadCenterZ,
+  getChunkGate,
+  getRoadCenterX,
+  getRoadSlopeX,
+  getRoadYaw,
+  sampleSurface,
+} from './worldData';
 
 describe('worldData.sampleSurface', () => {
   it('classifies downtown start avenue as dry road', () => {
@@ -68,5 +77,54 @@ describe('worldData.sampleSurface', () => {
       expect(sample.surface).toBe('road');
       expect(sample.height).toBeCloseTo(CITY_CONFIG.GROUND_Y, 4);
     }
+  });
+});
+
+describe('worldData boost gates & road yaw alignment (#68)', () => {
+  it('aligns getRoadYaw with northbound road tangent and orients every boost gate perpendicular to curving highways', () => {
+    let checkedCount = 0;
+    let curvedCount = 0;
+
+    for (let cz = -28; cz <= 24; cz++) {
+      const z = (cz + 0.5) * WORLD_CONFIG.CHUNK_SIZE;
+      const roadX = getRoadCenterX(z);
+      const cx = Math.floor(roadX / WORLD_CONFIG.CHUNK_SIZE);
+      const gate = getChunkGate(cx, cz);
+      if (!gate) continue;
+
+      checkedCount++;
+      const dxdz = getRoadSlopeX(gate.z);
+      const len = Math.hypot(1, dxdz);
+      if (Math.abs(dxdz) > 0.35) curvedCount++;
+
+      // Southbound highway tangent T = (dxdz, 0, 1) / len
+      const tx = dxdz / len;
+      const tz = 1 / len;
+
+      // Three.js rotation.y = yaw maps local +X (arch span) -> (cos(yaw), 0, -sin(yaw))
+      // and local +Z (arch drive-through normal) -> (sin(yaw), 0, cos(yaw))
+      const spanX = Math.cos(gate.yaw);
+      const spanZ = -Math.sin(gate.yaw);
+      const normalX = Math.sin(gate.yaw);
+      const normalZ = Math.cos(gate.yaw);
+
+      // Arch span must be orthogonal to road tangent; drive-through normal must align with road tangent
+      expect(Math.abs(spanX * tx + spanZ * tz)).toBeLessThan(1e-6);
+      expect(normalX * tx + normalZ * tz).toBeCloseTo(1, 6);
+
+      // CarPhysics northbound forward vector (-sin(yaw), 0, -cos(yaw)) must align with northbound tangent (-tx, 0, -tz)
+      const yaw = getRoadYaw(gate.z);
+      expect(-Math.sin(yaw)).toBeCloseTo(-tx, 6);
+      expect(-Math.cos(yaw)).toBeCloseTo(-tz, 6);
+
+      // Gate sits on dry road and trigger radius covers full highway lane width at road height (dy = -3.2)
+      const surface = sampleSurface(gate.x, gate.z);
+      expect(surface.surface).toBe('road');
+      expect(surface.waterSurfaceY).toBeNull();
+      expect(gate.radius).toBeGreaterThan(Math.hypot(WORLD_CONFIG.ROAD_HALF_WIDTH, 3.2));
+    }
+
+    expect(checkedCount).toBeGreaterThanOrEqual(10);
+    expect(curvedCount).toBeGreaterThanOrEqual(4);
   });
 });

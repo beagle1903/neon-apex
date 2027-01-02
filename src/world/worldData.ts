@@ -200,7 +200,7 @@ export function getRoadSlopeX(z: number): number {
 
 export function getRoadYaw(z: number): number {
   const dxdz = getRoadSlopeX(z);
-  return Math.atan2(-dxdz, 1);
+  return Math.atan2(dxdz, 1);
 }
 
 // Scenic Red-Rock Canyon highway extending west from Neo Metro's z=-160 avenue
@@ -469,7 +469,7 @@ export function getChunkGate(cx: number, cz: number): GateInfo | null {
     y,
     z,
     yaw,
-    radius: 8.5,
+    radius: 9.5,
   };
 }
 
