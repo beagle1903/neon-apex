@@ -13,6 +13,10 @@ import {
 import { getIntersectionSignal, TRAFFIC_LIGHT_CONFIG } from './trafficLights';
 import { getNearbyBuildingColliders } from './cityData';
 import { sampleSurface } from './worldData';
+import {
+  buildPoliceInterceptorGeometries,
+  disposePoliceInterceptorGeometries,
+} from './npcVehicleMeshes';
 
 describe('PoliceSystem', () => {
   it('computes Heat levels, cruiser counts, escape radius, and cooldown scaling monotonically', () => {
@@ -333,5 +337,66 @@ describe('PoliceSystem', () => {
       police.update(0.05, t, escapePos, fastVel, 0, 120, 0.3);
     }
     expect(police.getState()).toBe('idle');
+  });
+
+  it('builds detailed sculpted interceptor cruisers sharing static geometries across all 4 pooled units and disposes cleanly (#66)', () => {
+    const police = new PoliceSystem();
+    const cruiserRoots = police.group.children.filter((c) => c instanceof THREE.Group);
+    expect(cruiserRoots).toHaveLength(POLICE_CONFIG.MAX_CRUISERS);
+
+    const uniqueGeos = new Set<THREE.BufferGeometry>();
+    let totalVerticesPerCruiser = 0;
+    let firstCruiserWheelGroups = 0;
+
+    cruiserRoots.forEach((root, idx) => {
+      let verts = 0;
+      for (const child of root.children) {
+        if (child instanceof THREE.Group) {
+          if (idx === 0) firstCruiserWheelGroups += 1;
+        }
+      }
+      root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          uniqueGeos.add(obj.geometry);
+          const pos = obj.geometry.getAttribute('position');
+          if (pos) verts += pos.count;
+        }
+      });
+      if (idx === 0) {
+        totalVerticesPerCruiser = verts;
+      } else {
+        expect(verts).toBe(totalVerticesPerCruiser);
+      }
+
+      const box = new THREE.Box3().setFromObject(root);
+      const size = box.getSize(new THREE.Vector3());
+      expect(size.x).toBeGreaterThan(1.8);
+      expect(size.x).toBeLessThan(2.5);
+      expect(size.y).toBeGreaterThan(1.5);
+      expect(size.y).toBeLessThan(2.0);
+      expect(size.z).toBeGreaterThan(4.4);
+      expect(size.z).toBeLessThan(5.0);
+    });
+
+    // 4 articulated wheel groups per cruiser, rich sculpted geometry, and shared static GPU buffers
+    expect(firstCruiserWheelGroups).toBe(4);
+    expect(totalVerticesPerCruiser).toBeGreaterThan(1500);
+    // 11 static/lightbar shared geometries + 3 shared wheel geometries = 14 unique geometries across all 4 cruisers
+    expect(uniqueGeos.size).toBe(14);
+
+    // Police tire sidewalls must leave an open annular cavity so 5-spoke pursuit rims & rotors are visible
+    const policeGeos = buildPoliceInterceptorGeometries();
+    const tirePos = policeGeos.wheelTire.getAttribute('position');
+    const rimOpening = policeGeos.wheelRadius * 0.65;
+    for (let i = 0; i < tirePos.count; i++) {
+      const absX = Math.abs(tirePos.getX(i));
+      const radial = Math.hypot(tirePos.getY(i), tirePos.getZ(i));
+      if (absX > 0.1) {
+        expect(radial).toBeGreaterThanOrEqual(rimOpening - 0.005);
+      }
+    }
+    disposePoliceInterceptorGeometries(policeGeos);
+
+    expect(() => police.dispose()).not.toThrow();
   });
 });
