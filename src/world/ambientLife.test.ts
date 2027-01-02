@@ -3,6 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { AmbientLifeSystem } from './ambientLife';
 import { DENSITY_MULTIPLIERS } from '../game/settings';
 import { getRoadSignedDistance } from './worldData';
+import {
+  TRAFFIC_VEHICLE_KINDS,
+  buildAllTrafficKindGeometries,
+  buildTrafficWheelGeometries,
+  disposeTrafficKindGeometries,
+} from './npcVehicleMeshes';
 
 describe('AmbientLifeSystem — Smarter Traffic, Horns & Highways (T-09/T-10/T-11)', () => {
   it('populates two-way traffic across city, Golden Bay/Alpine, Canyon, and South highways even on Low density', () => {
@@ -190,5 +196,85 @@ describe('AmbientLifeSystem — Smarter Traffic, Horns & Highways (T-09/T-10/T-1
     );
     expect(postPass.bumpImpact).toBe(0);
     expect(postPass.nearMissCount).toBe(1);
+  });
+
+  it('builds distinct sculpted instanced traffic geometries for all 5 vehicle kinds with accurate density scaling and clean disposal (#66)', () => {
+    const ambient = new AmbientLifeSystem();
+    const instancedMeshes: THREE.InstancedMesh[] = [];
+    ambient.group.traverse((obj) => {
+      if (obj instanceof THREE.InstancedMesh) {
+        instancedMeshes.push(obj);
+      }
+    });
+
+    // All traffic (5 kinds + 2 shared wheel meshes) + sailboats (4) + clouds (1) stays tightly batched
+    expect(instancedMeshes.length).toBeGreaterThanOrEqual(30);
+    expect(instancedMeshes.length).toBeLessThanOrEqual(45);
+
+    // Sculpted traffic paint geometries have richer geometry than plain 24-vertex unit boxes
+    const fullCount = ambient.getActiveTrafficSnapshot().length;
+    const totalPaintedInstances = instancedMeshes
+      .filter((m) => m.castShadow)
+      .reduce((sum, m) => sum + m.count, 0);
+    expect(totalPaintedInstances).toBe(fullCount);
+
+    for (const shadowMesh of instancedMeshes.filter((m) => m.castShadow)) {
+      const pos = shadowMesh.geometry.getAttribute('position');
+      expect(pos).toBeDefined();
+      expect(pos.count).toBeGreaterThan(100);
+    }
+
+    // Scaling traffic density down updates per-kind instanced counts to match active traffic exactly
+    ambient.setDensity(DENSITY_MULTIPLIERS.low);
+    const lowCount = ambient.getActiveTrafficSnapshot().length;
+    const lowPaintedInstances = instancedMeshes
+      .filter((m) => m.castShadow)
+      .reduce((sum, m) => sum + m.count, 0);
+    expect(lowPaintedInstances).toBe(lowCount);
+
+    // Dispose cleans up GPU geometries/materials without throwing
+    expect(() => ambient.dispose()).not.toThrow();
+
+    // Verify per-kind proportions and shared unit-radius wheel geometry directly
+    const all = buildAllTrafficKindGeometries();
+    const wheels = buildTrafficWheelGeometries();
+    const sizes: Record<string, THREE.Vector3> = {};
+    for (const kind of TRAFFIC_VEHICLE_KINDS) {
+      const g = all[kind];
+      const box = new THREE.Box3();
+      for (const part of [
+        g.paint,
+        g.trim,
+        g.glass,
+        g.chrome,
+        g.headlight,
+        g.taillight,
+        g.accentLight,
+      ]) {
+        if (!part) continue;
+        part.computeBoundingBox();
+        if (part.boundingBox) box.union(part.boundingBox);
+      }
+      sizes[kind] = box.getSize(new THREE.Vector3());
+    }
+    expect(all.taxi.accentLight).not.toBeNull();
+    expect(all.van.accentLight).not.toBeNull();
+    expect(all.bus.accentLight).not.toBeNull();
+    expect(sizes.bus.z).toBeGreaterThan(8.0);
+    expect(sizes.bus.y).toBeGreaterThan(2.9);
+    expect(sizes.van.z).toBeGreaterThan(sizes.sedan.z + 0.7);
+    expect(sizes.van.y).toBeGreaterThan(sizes.sedan.y + 0.5);
+    expect(sizes.taxi.y).toBeGreaterThan(sizes.sedan.y + 0.15);
+    expect(sizes.coupe.y).toBeLessThan(sizes.sedan.y);
+
+    wheels.tire.computeBoundingBox();
+    const tireSize = wheels.tire.boundingBox!.getSize(new THREE.Vector3());
+    expect(tireSize.x).toBeCloseTo(1.0, 1);
+    expect(tireSize.y).toBeCloseTo(2.0, 1);
+    expect(tireSize.z).toBeCloseTo(2.0, 1);
+
+    disposeTrafficKindGeometries(all);
+    wheels.tire.dispose();
+    wheels.rim.dispose();
   });
 });

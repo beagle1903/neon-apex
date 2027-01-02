@@ -14,6 +14,11 @@ import {
 } from './worldData';
 import { getIntersectionSignal, TRAFFIC_LIGHT_CONFIG } from './trafficLights';
 import type { DestructiblePropKind } from './destructibles';
+import {
+  type PoliceInterceptorGeometries,
+  buildPoliceInterceptorGeometries,
+  disposePoliceInterceptorGeometries,
+} from './npcVehicleMeshes';
 
 export type PolicePursuitState = 'idle' | 'pursuit' | 'cooldown' | 'busted' | 'escaped';
 
@@ -141,7 +146,7 @@ interface CruiserVisuals {
   redLensMat: THREE.MeshStandardMaterial;
   blueLensMat: THREE.MeshStandardMaterial;
   flashLight: THREE.PointLight;
-  wheels: THREE.Mesh[];
+  wheels: THREE.Object3D[];
 }
 
 interface PoliceCruiser {
@@ -266,6 +271,7 @@ export class PoliceSystem {
   private readonly blueColor = new THREE.Color(0x2563eb);
 
   // Shared geometries & static materials across all 4 pooled interceptors
+  private readonly sharedGeos: PoliceInterceptorGeometries;
   private readonly sharedBlackMat: THREE.MeshStandardMaterial;
   private readonly sharedWhiteMat: THREE.MeshStandardMaterial;
   private readonly sharedGlassMat: THREE.MeshStandardMaterial;
@@ -274,10 +280,12 @@ export class PoliceSystem {
   private readonly sharedStripeMat: THREE.MeshStandardMaterial;
   private readonly sharedBadgeMat: THREE.MeshStandardMaterial;
   private readonly sharedWheelMat: THREE.MeshStandardMaterial;
+  private readonly sharedRotorMat: THREE.MeshStandardMaterial;
   private readonly sharedHeadlightMat: THREE.MeshStandardMaterial;
   private readonly sharedTaillightMat: THREE.MeshStandardMaterial;
 
   constructor() {
+    this.sharedGeos = buildPoliceInterceptorGeometries();
     this.sharedBlackMat = new THREE.MeshStandardMaterial({
       color: 0x0f172a,
       roughness: 0.24,
@@ -317,6 +325,11 @@ export class PoliceSystem {
       color: 0x111827,
       roughness: 0.88,
       metalness: 0.1,
+    });
+    this.sharedRotorMat = new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      roughness: 0.38,
+      metalness: 0.82,
     });
     this.sharedHeadlightMat = new THREE.MeshStandardMaterial({
       color: 0xf8fafc,
@@ -358,65 +371,49 @@ export class PoliceSystem {
     }
   }
 
+  dispose(): void {
+    disposePoliceInterceptorGeometries(this.sharedGeos);
+    this.sharedBlackMat.dispose();
+    this.sharedWhiteMat.dispose();
+    this.sharedGlassMat.dispose();
+    this.sharedChromeMat.dispose();
+    this.sharedPushBarMat.dispose();
+    this.sharedStripeMat.dispose();
+    this.sharedBadgeMat.dispose();
+    this.sharedWheelMat.dispose();
+    this.sharedRotorMat.dispose();
+    this.sharedHeadlightMat.dispose();
+    this.sharedTaillightMat.dispose();
+    for (const c of this.cruisers) {
+      c.visuals.redLensMat.dispose();
+      c.visuals.blueLensMat.dispose();
+    }
+  }
+
   private createInterceptorMesh(): CruiserVisuals {
     const root = new THREE.Group();
+    const g = this.sharedGeos;
 
-    // Front & rear black interceptor chassis clips (forward is -Z)
-    const frontClip = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.58, 1.52), this.sharedBlackMat);
-    frontClip.position.set(0, 0.56, -1.48);
-    frontClip.castShadow = true;
+    // Pre-merged static interceptor body & hardware layers (shared vertex buffers across all 4 cruisers)
+    const blackBody = new THREE.Mesh(g.blackBody, this.sharedBlackMat);
+    blackBody.castShadow = true;
 
-    const rearClip = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.62, 1.38), this.sharedBlackMat);
-    rearClip.position.set(0, 0.58, 1.56);
-    rearClip.castShadow = true;
+    const whiteBody = new THREE.Mesh(g.whiteBody, this.sharedWhiteMat);
+    whiteBody.castShadow = true;
 
-    // Classic white center door section
-    const centerDoors = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.6, 1.68), this.sharedWhiteMat);
-    centerDoors.position.set(0, 0.57, 0.08);
-    centerDoors.castShadow = true;
+    const glass = new THREE.Mesh(g.glass, this.sharedGlassMat);
+    glass.castShadow = true;
 
-    // Side cyan police stripes + gold star door shield badges
-    const stripeGeo = new THREE.BoxGeometry(2.0, 0.08, 1.66);
-    const sideStripe = new THREE.Mesh(stripeGeo, this.sharedStripeMat);
-    sideStripe.position.set(0, 0.54, 0.08);
+    const pushBarTrim = new THREE.Mesh(g.pushBarTrim, this.sharedPushBarMat);
+    pushBarTrim.castShadow = true;
 
-    const badgeGeo = new THREE.BoxGeometry(2.02, 0.22, 0.24);
-    const doorBadge = new THREE.Mesh(badgeGeo, this.sharedBadgeMat);
-    doorBadge.position.set(0, 0.68, -0.05);
+    const chrome = new THREE.Mesh(g.chrome, this.sharedChromeMat);
+    const stripe = new THREE.Mesh(g.stripe, this.sharedStripeMat);
+    const badge = new THREE.Mesh(g.badge, this.sharedBadgeMat);
+    const headlights = new THREE.Mesh(g.headlight, this.sharedHeadlightMat);
+    const taillights = new THREE.Mesh(g.taillight, this.sharedTaillightMat);
 
-    // Tinted greenhouse cabin + white roof panel
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.52, 2.02), this.sharedGlassMat);
-    cabin.position.set(0, 1.09, 0.12);
-    cabin.castShadow = true;
-
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.09, 1.72), this.sharedWhiteMat);
-    roof.position.set(0, 1.37, 0.14);
-
-    // Front heavy push bumper / ram bar
-    const pushBarGroup = new THREE.Group();
-    const uprightGeo = new THREE.BoxGeometry(0.1, 0.54, 0.14);
-    const leftUpright = new THREE.Mesh(uprightGeo, this.sharedPushBarMat);
-    leftUpright.position.set(-0.46, 0.56, -2.3);
-    const rightUpright = new THREE.Mesh(uprightGeo, this.sharedPushBarMat);
-    rightUpright.position.set(0.46, 0.56, -2.3);
-    const crossGeo = new THREE.BoxGeometry(1.12, 0.08, 0.1);
-    const topCross = new THREE.Mesh(crossGeo, this.sharedPushBarMat);
-    topCross.position.set(0, 0.72, -2.34);
-    const lowCross = new THREE.Mesh(crossGeo, this.sharedPushBarMat);
-    lowCross.position.set(0, 0.44, -2.34);
-    pushBarGroup.add(leftUpright, rightUpright, topCross, lowCross);
-
-    // Subtle pursuit rear lip spoiler
-    const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.08, 0.24), this.sharedBlackMat);
-    spoiler.position.set(0, 0.96, 2.14);
-
-    // Roof lightbar mounting rack + alternating red/blue emissive lenses
-    const lightbarBase = new THREE.Mesh(
-      new THREE.BoxGeometry(1.18, 0.08, 0.26),
-      this.sharedPushBarMat
-    );
-    lightbarBase.position.set(0, 1.44, 0.02);
-
+    // Per-cruiser alternating red/blue lightbar + grille & rear-deck strobes
     const redLensMat = new THREE.MeshStandardMaterial({
       color: 0xef4444,
       emissive: 0xff1e2d,
@@ -430,74 +427,39 @@ export class PoliceSystem {
       roughness: 0.15,
     });
 
-    const lensGeo = new THREE.BoxGeometry(0.44, 0.14, 0.22);
-    const redLens = new THREE.Mesh(lensGeo, redLensMat);
-    redLens.position.set(-0.34, 1.53, 0.02);
-
-    const centerPod = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.13, 0.22), this.sharedWhiteMat);
-    centerPod.position.set(0, 1.53, 0.02);
-
-    const blueLens = new THREE.Mesh(lensGeo, blueLensMat);
-    blueLens.position.set(0.34, 1.53, 0.02);
+    const redLightbar = new THREE.Mesh(g.redLightbar, redLensMat);
+    const blueLightbar = new THREE.Mesh(g.blueLightbar, blueLensMat);
 
     // Dynamic roof flashing light (casts red/blue glow onto asphalt and nearby towers)
     const flashLight = new THREE.PointLight(0xff1e2d, 0, 32, 1.7);
-    flashLight.position.set(0, 2.05, 0.02);
+    flashLight.position.set(0, 2.08, 0.02);
 
-    // Headlights & Taillights
-    const headGeo = new THREE.BoxGeometry(0.42, 0.15, 0.08);
-    const headL = new THREE.Mesh(headGeo, this.sharedHeadlightMat);
-    headL.position.set(-0.68, 0.62, -2.25);
-    const headR = new THREE.Mesh(headGeo, this.sharedHeadlightMat);
-    headR.position.set(0.68, 0.62, -2.25);
-
-    const tailGeo = new THREE.BoxGeometry(0.46, 0.16, 0.08);
-    const tailL = new THREE.Mesh(tailGeo, this.sharedTaillightMat);
-    tailL.position.set(-0.66, 0.66, 2.26);
-    const tailR = new THREE.Mesh(tailGeo, this.sharedTaillightMat);
-    tailR.position.set(0.66, 0.66, 2.26);
-
-    // 4 interceptor wheels with metallic hubcaps
-    const wheelGeo = new THREE.CylinderGeometry(0.37, 0.37, 0.28, 12);
-    wheelGeo.rotateZ(Math.PI / 2);
-    const hubGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.3, 8);
-    hubGeo.rotateZ(Math.PI / 2);
-
-    const wheels: THREE.Mesh[] = [];
-    const wheelOffsets: Array<[number, number]> = [
-      [-0.96, -1.36],
-      [0.96, -1.36],
-      [-0.96, 1.38],
-      [0.96, 1.38],
-    ];
-    for (const [wx, wz] of wheelOffsets) {
-      const wheel = new THREE.Mesh(wheelGeo, this.sharedWheelMat);
-      wheel.position.set(wx, 0.37, wz);
-      const hub = new THREE.Mesh(hubGeo, this.sharedChromeMat);
-      wheel.add(hub);
-      root.add(wheel);
-      wheels.push(wheel);
+    // 4 detailed pursuit wheels (tire + 5-spoke pursuit alloy rim + inner brake rotor)
+    const wheels: THREE.Object3D[] = [];
+    for (const [wx, wz] of g.wheelOffsets) {
+      const wheelGroup = new THREE.Group();
+      wheelGroup.position.set(wx, g.wheelRadius, wz);
+      const tire = new THREE.Mesh(g.wheelTire, this.sharedWheelMat);
+      const rim = new THREE.Mesh(g.wheelRim, this.sharedChromeMat);
+      const rotor = new THREE.Mesh(g.wheelRotor, this.sharedRotorMat);
+      wheelGroup.add(tire, rim, rotor);
+      root.add(wheelGroup);
+      wheels.push(wheelGroup);
     }
 
     root.add(
-      frontClip,
-      rearClip,
-      centerDoors,
-      sideStripe,
-      doorBadge,
-      cabin,
-      roof,
-      pushBarGroup,
-      spoiler,
-      lightbarBase,
-      redLens,
-      centerPod,
-      blueLens,
-      flashLight,
-      headL,
-      headR,
-      tailL,
-      tailR
+      blackBody,
+      whiteBody,
+      glass,
+      pushBarTrim,
+      chrome,
+      stripe,
+      badge,
+      headlights,
+      taillights,
+      redLightbar,
+      blueLightbar,
+      flashLight
     );
 
     return { root, redLensMat, blueLensMat, flashLight, wheels };

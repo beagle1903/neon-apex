@@ -9,8 +9,17 @@ import {
   sampleSurface,
 } from './worldData';
 import { TRAFFIC_LIGHT_CONFIG, getIntersectionSignal } from './trafficLights';
+import {
+  TRAFFIC_VEHICLE_KINDS,
+  type TrafficKindGeometries,
+  type TrafficVehicleKind,
+  type TrafficWheelGeometries,
+  buildAllTrafficKindGeometries,
+  buildTrafficWheelGeometries,
+  disposeTrafficKindGeometries,
+} from './npcVehicleMeshes';
 
-type VehicleKind = 'sedan' | 'taxi' | 'coupe' | 'van' | 'bus';
+type VehicleKind = TrafficVehicleKind;
 export type TrafficRoute = 'city' | 'alpine_bridge' | 'south_highway' | 'canyon_highway';
 
 export interface TrafficPoint {
@@ -43,6 +52,7 @@ export interface TrafficCarDebug {
 interface TrafficCar {
   route: TrafficRoute;
   kind: VehicleKind;
+  kindSlot: number;
   x: number;
   y: number;
   z: number;
@@ -55,22 +65,25 @@ interface TrafficCar {
   progress: number;
   cruiseSpeed: number;
   currentSpeed: number;
+  wheelSpin: number;
   halfLength: number;
-  bodyW: number;
-  bodyH: number;
-  bodyL: number;
-  bodyY: number;
-  cabinW: number;
-  cabinH: number;
-  cabinL: number;
-  cabinY: number;
-  hasRoofSign: boolean;
   minBound: number;
   maxBound: number;
   braking: boolean;
   hornCooldown: number;
   nearMissCooldown: number;
   nearMissArmed: boolean;
+}
+
+interface TrafficKindMeshBundle {
+  paint: THREE.InstancedMesh;
+  trim: THREE.InstancedMesh;
+  glass: THREE.InstancedMesh;
+  chrome: THREE.InstancedMesh;
+  headlight: THREE.InstancedMesh;
+  taillight: THREE.InstancedMesh;
+  accentLight: THREE.InstancedMesh | null;
+  allMeshes: THREE.InstancedMesh[];
 }
 
 interface Sailboat {
@@ -124,15 +137,18 @@ export class AmbientLifeSystem {
   private readonly boatMastLocalMat = new THREE.Matrix4().makeTranslation(0.5, 7.5, 0);
   private readonly boatSailLocalMat = new THREE.Matrix4().makeTranslation(0.4, 2.2, 0);
 
-  // Ultra-fast InstancedMeshes for ALL city + highway traffic vehicles (~6 draw calls total!)
-  private readonly bodyMesh: THREE.InstancedMesh;
-  private readonly cabinMesh: THREE.InstancedMesh;
-  private readonly wheelMesh: THREE.InstancedMesh;
-  private readonly headMesh: THREE.InstancedMesh;
-  private readonly tailMesh: THREE.InstancedMesh;
-  private readonly roofSignMesh: THREE.InstancedMesh;
+  // Per-kind sculpted InstancedMeshes for ALL city + highway traffic (~30 draw calls total!)
+  private readonly trafficGeos: Record<VehicleKind, TrafficKindGeometries>;
+  private readonly wheelGeos: TrafficWheelGeometries;
+  private readonly trafficBundles: Record<VehicleKind, TrafficKindMeshBundle>;
+  private readonly wheelTireMesh: THREE.InstancedMesh;
+  private readonly wheelRimMesh: THREE.InstancedMesh;
+  private readonly trafficMaterials: THREE.Material[];
 
   private readonly dummy = new THREE.Object3D();
+  private readonly carMat = new THREE.Matrix4();
+  private readonly wheelLocalMat = new THREE.Matrix4();
+  private readonly wheelWorldMat = new THREE.Matrix4();
   private readonly tmpColor = new THREE.Color();
   private readonly brakeRed = new THREE.Color(0xff4455);
   private readonly idleRed = new THREE.Color(0xb91c1c);
@@ -141,52 +157,117 @@ export class AmbientLifeSystem {
     this.buildTrafficData();
 
     const count = this.traffic.length;
-    const unitBox = new THREE.BoxGeometry(1, 1, 1);
-    const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.26, 8);
-    wheelGeo.rotateZ(Math.PI / 2);
+    const kindCounts: Record<VehicleKind, number> = {
+      sedan: 0,
+      taxi: 0,
+      coupe: 0,
+      van: 0,
+      bus: 0,
+    };
+    for (let i = 0; i < count; i++) {
+      const car = this.traffic[i];
+      car.kindSlot = kindCounts[car.kind];
+      kindCounts[car.kind] += 1;
+    }
 
-    const bodyMat = new THREE.MeshStandardMaterial({
+    this.trafficGeos = buildAllTrafficKindGeometries();
+    this.wheelGeos = buildTrafficWheelGeometries();
+
+    const paintMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.32,
+      roughness: 0.28,
+      metalness: 0.45,
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.56,
       metalness: 0.42,
     });
-    const cabinMat = new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
-      roughness: 0.14,
-      metalness: 0.85,
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0x0b1628,
+      roughness: 0.08,
+      metalness: 0.9,
     });
-    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.9 });
+    const chromeMat = new THREE.MeshStandardMaterial({
+      color: 0xdbe4ee,
+      roughness: 0.18,
+      metalness: 0.88,
+    });
     const headMat = new THREE.MeshBasicMaterial({ color: 0xfffbeb });
     const tailMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-    const signMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+    const accentLightMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+    const tireMat = new THREE.MeshStandardMaterial({
+      color: 0x111827,
+      roughness: 0.9,
+      metalness: 0.06,
+    });
+    const rimMat = new THREE.MeshStandardMaterial({
+      color: 0xdbe4ee,
+      roughness: 0.2,
+      metalness: 0.86,
+    });
 
-    this.bodyMesh = new THREE.InstancedMesh(unitBox, bodyMat, count);
-    this.cabinMesh = new THREE.InstancedMesh(unitBox, cabinMat, count);
-    this.wheelMesh = new THREE.InstancedMesh(wheelGeo, wheelMat, count * 4);
-    this.headMesh = new THREE.InstancedMesh(unitBox, headMat, count * 2);
-    this.tailMesh = new THREE.InstancedMesh(unitBox, tailMat, count * 2);
-    this.roofSignMesh = new THREE.InstancedMesh(unitBox, signMat, count);
+    this.trafficMaterials = [
+      paintMat,
+      trimMat,
+      glassMat,
+      chromeMat,
+      headMat,
+      tailMat,
+      accentLightMat,
+      tireMat,
+      rimMat,
+    ];
 
-    this.bodyMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.cabinMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.wheelMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.headMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.tailMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.roofSignMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    const createInstanced = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      capacity: number,
+      castShadow = false
+    ): THREE.InstancedMesh => {
+      const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, capacity));
+      mesh.count = capacity;
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.frustumCulled = false;
+      mesh.castShadow = castShadow;
+      return mesh;
+    };
 
-    this.bodyMesh.frustumCulled = false;
-    this.cabinMesh.frustumCulled = false;
-    this.wheelMesh.frustumCulled = false;
-    this.headMesh.frustumCulled = false;
-    this.tailMesh.frustumCulled = false;
-    this.roofSignMesh.frustumCulled = false;
+    const bundles = {} as Record<VehicleKind, TrafficKindMeshBundle>;
+    for (const kind of TRAFFIC_VEHICLE_KINDS) {
+      const cap = kindCounts[kind];
+      const g = this.trafficGeos[kind];
+      const paint = createInstanced(g.paint, paintMat, cap, true);
+      const trim = createInstanced(g.trim, trimMat, cap, false);
+      const glass = createInstanced(g.glass, glassMat, cap, false);
+      const chrome = createInstanced(g.chrome, chromeMat, cap, false);
+      const headlight = createInstanced(g.headlight, headMat, cap, false);
+      const taillight = createInstanced(g.taillight, tailMat, cap, false);
+      const accentLight = g.accentLight
+        ? createInstanced(g.accentLight, accentLightMat, cap, false)
+        : null;
 
-    this.bodyMesh.castShadow = true;
+      const allMeshes = accentLight
+        ? [paint, trim, glass, chrome, headlight, taillight, accentLight]
+        : [paint, trim, glass, chrome, headlight, taillight];
+      for (const m of allMeshes) {
+        this.group.add(m);
+      }
+
+      bundles[kind] = { paint, trim, glass, chrome, headlight, taillight, accentLight, allMeshes };
+    }
+    this.trafficBundles = bundles;
+
+    this.wheelTireMesh = createInstanced(this.wheelGeos.tire, tireMat, count * 4, false);
+    this.wheelRimMesh = createInstanced(this.wheelGeos.rim, rimMat, count * 4, false);
+    this.group.add(this.wheelTireMesh, this.wheelRimMesh);
 
     const sedanPalette = [
       0x2563eb, 0xf8fafc, 0x94a3b8, 0x10b981, 0x6366f1, 0xec4899, 0x334155, 0x0ea5e9, 0xd946ef,
       0x14b8a6, 0xea580c,
     ];
+    const vanPalette = [0xf1f5f9, 0xe2e8f0, 0x3b82f6, 0x475569];
+    const busPalette = [0x0284c7, 0x0d9488, 0x1d4ed8];
 
     for (let i = 0; i < count; i++) {
       const c = this.traffic[i];
@@ -194,24 +275,21 @@ export class AmbientLifeSystem {
         c.kind === 'taxi'
           ? 0xfacc15
           : c.kind === 'bus'
-            ? 0x0284c7
+            ? busPalette[c.kindSlot % busPalette.length]
             : c.kind === 'van'
-              ? 0xf1f5f9
+              ? vanPalette[c.kindSlot % vanPalette.length]
               : sedanPalette[i % sedanPalette.length];
       this.tmpColor.setHex(hex);
-      this.bodyMesh.setColorAt(i, this.tmpColor);
-      this.tailMesh.setColorAt(i * 2, this.idleRed);
-      this.tailMesh.setColorAt(i * 2 + 1, this.idleRed);
+      const bundle = this.trafficBundles[c.kind];
+      bundle.paint.setColorAt(c.kindSlot, this.tmpColor);
+      bundle.taillight.setColorAt(c.kindSlot, this.idleRed);
     }
 
-    this.group.add(
-      this.bodyMesh,
-      this.cabinMesh,
-      this.wheelMesh,
-      this.headMesh,
-      this.tailMesh,
-      this.roofSignMesh
-    );
+    for (const kind of TRAFFIC_VEHICLE_KINDS) {
+      const bundle = this.trafficBundles[kind];
+      if (bundle.paint.instanceColor) bundle.paint.instanceColor.needsUpdate = true;
+      if (bundle.taillight.instanceColor) bundle.taillight.instanceColor.needsUpdate = true;
+    }
 
     this.activeTrafficCount = count;
     this.syncActiveTrafficPoints();
@@ -228,20 +306,62 @@ export class AmbientLifeSystem {
       Math.min(this.traffic.length, Math.round(this.traffic.length * clamped))
     );
     this.activeTrafficCount = nextCount;
-    this.bodyMesh.count = nextCount;
-    this.cabinMesh.count = nextCount;
-    this.wheelMesh.count = nextCount * 4;
-    this.headMesh.count = nextCount * 2;
-    this.tailMesh.count = nextCount * 2;
-    this.roofSignMesh.count = nextCount;
+
+    const activeByKind: Record<VehicleKind, number> = {
+      sedan: 0,
+      taxi: 0,
+      coupe: 0,
+      van: 0,
+      bus: 0,
+    };
+    for (let i = 0; i < nextCount; i++) {
+      activeByKind[this.traffic[i].kind] += 1;
+    }
+
+    for (const kind of TRAFFIC_VEHICLE_KINDS) {
+      const bundle = this.trafficBundles[kind];
+      const kindCount = activeByKind[kind];
+      for (const m of bundle.allMeshes) {
+        m.count = kindCount;
+      }
+    }
+    this.wheelTireMesh.count = nextCount * 4;
+    this.wheelRimMesh.count = nextCount * 4;
+
     this.syncActiveTrafficPoints();
     this.syncAllTrafficTransforms();
-    this.bodyMesh.computeBoundingSphere();
-    this.cabinMesh.computeBoundingSphere();
-    this.wheelMesh.computeBoundingSphere();
-    this.headMesh.computeBoundingSphere();
-    this.tailMesh.computeBoundingSphere();
-    this.roofSignMesh.computeBoundingSphere();
+
+    for (const kind of TRAFFIC_VEHICLE_KINDS) {
+      for (const m of this.trafficBundles[kind].allMeshes) {
+        m.computeBoundingSphere();
+      }
+    }
+    this.wheelTireMesh.computeBoundingSphere();
+    this.wheelRimMesh.computeBoundingSphere();
+  }
+
+  dispose(): void {
+    disposeTrafficKindGeometries(this.trafficGeos);
+    this.wheelGeos.tire.dispose();
+    this.wheelGeos.rim.dispose();
+    for (const m of this.trafficMaterials) {
+      m.dispose();
+    }
+    for (const mesh of [
+      this.boatHullMesh,
+      this.boatBowMesh,
+      this.boatMastMesh,
+      this.boatSailMesh,
+      this.cloudMesh,
+    ]) {
+      if (!mesh) continue;
+      mesh.geometry.dispose();
+      if (Array.isArray(mesh.material)) {
+        for (const mat of mesh.material) mat.dispose();
+      } else {
+        mesh.material.dispose();
+      }
+    }
   }
 
   getTrafficPoints(): readonly TrafficPoint[] {
@@ -302,58 +422,7 @@ export class AmbientLifeSystem {
               ? 'coupe'
               : 'sedan';
 
-    const dims =
-      kind === 'bus'
-        ? {
-            bw: 2.35,
-            bh: 2.35,
-            bl: 8.4,
-            by: 1.55,
-            cw: 2.4,
-            ch: 0.9,
-            cl: 7.4,
-            cy: 1.95,
-            hl: 4.35,
-            sign: true,
-          }
-        : kind === 'van'
-          ? {
-              bw: 2.05,
-              bh: 1.6,
-              bl: 5.0,
-              by: 1.15,
-              cw: 1.92,
-              ch: 0.65,
-              cl: 1.8,
-              cy: 1.48,
-              hl: 2.6,
-              sign: false,
-            }
-          : kind === 'coupe'
-            ? {
-                bw: 1.88,
-                bh: 0.54,
-                bl: 4.2,
-                by: 0.54,
-                cw: 1.52,
-                ch: 0.44,
-                cl: 1.75,
-                cy: 0.96,
-                hl: 2.15,
-                sign: false,
-              }
-            : {
-                bw: 1.88,
-                bh: 0.64,
-                bl: 4.05,
-                by: 0.56,
-                cw: 1.54,
-                ch: 0.54,
-                cl: 2.05,
-                cy: 1.08,
-                hl: 2.1,
-                sign: kind === 'taxi',
-              };
+    const halfLength = kind === 'bus' ? 4.35 : kind === 'van' ? 2.6 : kind === 'coupe' ? 2.15 : 2.1;
 
     const highwayBoost = route === 'city' ? 0 : 6.5;
     const baseSpd =
@@ -362,6 +431,7 @@ export class AmbientLifeSystem {
     const car: TrafficCar = {
       route,
       kind,
+      kindSlot: 0,
       x,
       y: CITY_CONFIG.GROUND_Y,
       z,
@@ -374,16 +444,8 @@ export class AmbientLifeSystem {
       progress,
       cruiseSpeed: baseSpd,
       currentSpeed: baseSpd,
-      halfLength: dims.hl,
-      bodyW: dims.bw,
-      bodyH: dims.bh,
-      bodyL: dims.bl,
-      bodyY: dims.by,
-      cabinW: dims.cw,
-      cabinH: dims.ch,
-      cabinL: dims.cl,
-      cabinY: dims.cy,
-      hasRoofSign: dims.sign,
+      wheelSpin: (idx * 0.7) % (Math.PI * 2),
+      halfLength,
       minBound,
       maxBound,
       braking: false,
@@ -903,8 +965,7 @@ export class AmbientLifeSystem {
       if (isBraking !== car.braking) {
         car.braking = isBraking;
         const c = isBraking ? this.brakeRed : this.idleRed;
-        this.tailMesh.setColorAt(i * 2, c);
-        this.tailMesh.setColorAt(i * 2 + 1, c);
+        this.trafficBundles[car.kind].taillight.setColorAt(car.kindSlot, c);
         tailColorDirty = true;
       }
 
@@ -913,6 +974,7 @@ export class AmbientLifeSystem {
       if (targetSpeed === 0 && car.currentSpeed < 0.15) {
         car.currentSpeed = 0;
       }
+      car.wheelSpin += (car.currentSpeed / this.trafficGeos[car.kind].wheelRadius) * dt;
 
       // 5. Advance along city avenue or curved highway spline
       if (car.route === 'city') {
@@ -1006,15 +1068,17 @@ export class AmbientLifeSystem {
       this.writeTrafficTransform(i, car);
     }
 
-    this.bodyMesh.instanceMatrix.needsUpdate = true;
-    this.cabinMesh.instanceMatrix.needsUpdate = true;
-    this.wheelMesh.instanceMatrix.needsUpdate = true;
-    this.headMesh.instanceMatrix.needsUpdate = true;
-    this.tailMesh.instanceMatrix.needsUpdate = true;
-    this.roofSignMesh.instanceMatrix.needsUpdate = true;
-    if (tailColorDirty && this.tailMesh.instanceColor) {
-      this.tailMesh.instanceColor.needsUpdate = true;
+    for (const kind of TRAFFIC_VEHICLE_KINDS) {
+      const bundle = this.trafficBundles[kind];
+      for (const m of bundle.allMeshes) {
+        m.instanceMatrix.needsUpdate = true;
+      }
+      if (tailColorDirty && bundle.taillight.instanceColor) {
+        bundle.taillight.instanceColor.needsUpdate = true;
+      }
     }
+    this.wheelTireMesh.instanceMatrix.needsUpdate = true;
+    this.wheelRimMesh.instanceMatrix.needsUpdate = true;
 
     // Sailboats gliding across the Coastal Bay (batched InstancedMeshes)
     for (let i = 0; i < this.boats.length; i++) {
@@ -1046,75 +1110,58 @@ export class AmbientLifeSystem {
     for (let i = 0; i < this.activeTrafficCount; i++) {
       this.writeTrafficTransform(i, this.traffic[i]);
     }
-    this.bodyMesh.instanceMatrix.needsUpdate = true;
-    this.cabinMesh.instanceMatrix.needsUpdate = true;
-    this.wheelMesh.instanceMatrix.needsUpdate = true;
-    this.headMesh.instanceMatrix.needsUpdate = true;
-    this.tailMesh.instanceMatrix.needsUpdate = true;
-    this.roofSignMesh.instanceMatrix.needsUpdate = true;
+    for (const kind of TRAFFIC_VEHICLE_KINDS) {
+      for (const m of this.trafficBundles[kind].allMeshes) {
+        m.instanceMatrix.needsUpdate = true;
+      }
+    }
+    this.wheelTireMesh.instanceMatrix.needsUpdate = true;
+    this.wheelRimMesh.instanceMatrix.needsUpdate = true;
   }
 
   private writeTrafficTransform(i: number, car: TrafficCar): void {
     const d = this.dummy;
-    const cosY = Math.cos(car.yaw);
-    const sinY = Math.sin(car.yaw);
-    const placeLocal = (lx: number, ly: number, lz: number, sx: number, sy: number, sz: number) => {
-      const wx = car.x + lx * cosY + lz * sinY;
-      const wz = car.z - lx * sinY + lz * cosY;
-      d.position.set(wx, car.y + ly, wz);
-      d.rotation.set(car.pitch, car.yaw, 0, 'YXZ');
-      d.scale.set(sx, sy, sz);
-      d.updateMatrix();
-    };
+    d.position.set(car.x, car.y, car.z);
+    d.rotation.set(car.pitch, car.yaw, 0, 'YXZ');
+    d.scale.set(1, 1, 1);
+    d.updateMatrix();
+    this.carMat.copy(d.matrix);
 
-    // Body
-    placeLocal(0, car.bodyY, 0, car.bodyW, car.bodyH, car.bodyL);
-    this.bodyMesh.setMatrixAt(i, d.matrix);
-
-    // Cabin / Window Band
-    placeLocal(0, car.cabinY, car.kind === 'van' ? -1.4 : 0.1, car.cabinW, car.cabinH, car.cabinL);
-    this.cabinMesh.setMatrixAt(i, d.matrix);
-
-    // Roof Sign (Taxi light / Bus destination LED)
-    if (car.hasRoofSign) {
-      if (car.kind === 'bus') {
-        placeLocal(0, 2.55, -car.bodyL * 0.5 - 0.04, 1.5, 0.28, 0.12);
-      } else {
-        placeLocal(0, 1.44, 0.05, 0.64, 0.22, 0.28);
-      }
-    } else {
-      d.scale.set(0, 0, 0);
-      d.updateMatrix();
+    const bundle = this.trafficBundles[car.kind];
+    const slot = car.kindSlot;
+    for (const m of bundle.allMeshes) {
+      m.setMatrixAt(slot, this.carMat);
     }
-    this.roofSignMesh.setMatrixAt(i, d.matrix);
 
-    // 4 Wheels
-    const wxOff = car.bodyW * 0.5;
-    const wzOff = car.bodyL * 0.31;
-    const wScale = car.kind === 'bus' ? 1.25 : 1.0;
-    const wCoords: Array<[number, number]> = [
-      [-wxOff, -wzOff],
-      [wxOff, -wzOff],
-      [-wxOff, wzOff],
-      [wxOff, wzOff],
-    ];
+    // 4 articulated spinning wheels with distinct tires + 5-spoke alloy rims
+    const geoSpec = this.trafficGeos[car.kind];
+    const wr = geoSpec.wheelRadius;
+    const ww = geoSpec.wheelWidth;
+    const spin = -car.wheelSpin;
+    const cosS = Math.cos(spin) * wr;
+    const sinS = Math.sin(spin) * wr;
+    const we = this.wheelLocalMat.elements;
+    we[0] = ww;
+    we[1] = 0;
+    we[2] = 0;
+    we[3] = 0;
+    we[4] = 0;
+    we[5] = cosS;
+    we[6] = sinS;
+    we[7] = 0;
+    we[8] = 0;
+    we[9] = -sinS;
+    we[10] = cosS;
+    we[11] = 0;
+    we[13] = wr;
+    we[15] = 1;
     for (let w = 0; w < 4; w++) {
-      placeLocal(wCoords[w][0], 0.36 * wScale, wCoords[w][1], wScale, wScale, wScale);
-      this.wheelMesh.setMatrixAt(i * 4 + w, d.matrix);
-    }
-
-    // Headlights & Taillights
-    const lxOff = car.bodyW * 0.34;
-    const frontZ = -car.bodyL * 0.5 - 0.04;
-    const rearZ = car.bodyL * 0.5 + 0.04;
-    const ly = car.kind === 'bus' ? 0.85 : 0.6;
-    for (let s = 0; s < 2; s++) {
-      const side = s === 0 ? -1 : 1;
-      placeLocal(side * lxOff, ly, frontZ, 0.34, 0.16, 0.08);
-      this.headMesh.setMatrixAt(i * 2 + s, d.matrix);
-
-      placeLocal(side * lxOff, ly + 0.04, rearZ, 0.38, 0.18, 0.08);
-      this.tailMesh.setMatrixAt(i * 2 + s, d.matrix);
+      const [wx, wz] = geoSpec.wheelOffsets[w];
+      we[12] = wx;
+      we[14] = wz;
+      this.wheelWorldMat.multiplyMatrices(this.carMat, this.wheelLocalMat);
+      this.wheelTireMesh.setMatrixAt(i * 4 + w, this.wheelWorldMat);
+      this.wheelRimMesh.setMatrixAt(i * 4 + w, this.wheelWorldMat);
     }
   }
 }
